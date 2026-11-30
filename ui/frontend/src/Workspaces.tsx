@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "./api";
-import { Dialog, DialogForm, Field } from "./Dialog";
+import { Dialog, DialogForm, Field, submitOnEnter } from "./Dialog";
 import { boardLabel } from "./boardState";
 import { ErrorText, Muted } from "./parts";
 import { AGENT_KINDS, Agent, AgentKind, AgentSettings, Pipelines, Workspace } from "./types";
@@ -281,12 +281,7 @@ export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input
           <Textarea
             value={input}
             onChange={(e) => onInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
+            onKeyDown={submitOnEnter}
             placeholder={`${workspace.issue_tracker === "github" ? "GitHub issue" : "Jira key"}, Sentry URL or task description`}
             rows={4}
             required

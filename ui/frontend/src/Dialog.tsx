@@ -1,4 +1,4 @@
-import { ComponentProps, ReactNode } from "react";
+import { ComponentProps, KeyboardEvent, ReactNode } from "react";
 import { Dialog as Root, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +22,15 @@ export function Dialog({ title, onClose, className, children }: Props) {
 /** A dialog's form: fields stacked, the submit button at the bottom right. */
 export function DialogForm({ className, ...props }: ComponentProps<"form">) {
   return <form className={cn("grid gap-3 [&>button[type=submit]]:justify-self-end", className)} {...props} />;
+}
+
+/** A textarea's `onKeyDown` that submits its form on Enter; Shift+Enter adds a line, and an IME
+ * composition keeps its Enter. */
+export function submitOnEnter(e: KeyboardEvent<HTMLTextAreaElement>) {
+  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    e.preventDefault();
+    e.currentTarget.form?.requestSubmit();
+  }
 }
 
 /** A labelled control. */

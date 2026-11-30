@@ -338,7 +338,17 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   await expect(page.getByRole("dialog", { name: "Watchers of demo" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "New plan" }).click();
-  await expect(page.getByRole("dialog", { name: "New planning session" })).toBeVisible();
+  const plan = page.getByRole("dialog", { name: "New planning session" }).getByRole("textbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.type("Topic");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("details");
+  await expect(plan).toHaveValue("Topic\ndetails");
+  // Enter submits; the request is answered here so no agent session starts.
+  await page.route("**/api/workspaces/demo/plans", (route) => route.fulfill({ status: 500, body: "stubbed" }));
+  const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/workspaces/demo/plans"));
+  await page.keyboard.press("Enter");
+  expect((await posted).postDataJSON()).toMatchObject({ input: "Topic\ndetails" });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
