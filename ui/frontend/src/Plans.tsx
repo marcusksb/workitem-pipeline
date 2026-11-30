@@ -3,7 +3,7 @@ import { api } from "./api";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, Textarea } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { Dialog, DialogForm, Field } from "./Dialog";
+import { Dialog, DialogForm, Field, submitOnEnter } from "./Dialog";
 import { IconChevronDown, IconPlus } from "./icons";
 import { ErrorText, Muted } from "./parts";
 import { navExtra, navHeading, navItem, navLabel } from "./Sidebar";
@@ -118,6 +118,7 @@ function NewPlan({ workspaces, onClose, onStarted }: { workspaces: string[]; onC
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     try {
       const { id } = await api.createPlan(workspace, input);
@@ -143,9 +144,9 @@ function NewPlan({ workspaces, onClose, onStarted }: { workspaces: string[]; onC
           </Field>
         )}
         <Field label="What do you want to plan?">
-          <Textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="The first line becomes the topic" rows={5} required autoFocus />
+          <Textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="The first line becomes the topic" rows={5} onKeyDown={submitOnEnter} required autoFocus />
         </Field>
-        <Muted>Runs the workspace's agent in the repo root. It can read everything and create workitems, but cannot change code.</Muted>
+        <Muted>Enter starts, Shift+Enter adds a line. Runs the workspace's agent in the repo root. It can read everything and create workitems, but cannot change code.</Muted>
         <Button type="submit" variant="primary" disabled={busy}>
           Start
         </Button>
