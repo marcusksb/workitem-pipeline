@@ -4,6 +4,8 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import { terminalUrl } from "./api";
+import { copyText, findBangCommand } from "./bangCommand";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { isBrowserTabShortcut } from "./terminalKeys";
 
 type Scrollback = { history: number; position: number };
@@ -17,6 +19,9 @@ export function Terminal({ path }: { path: string }) {
   const scrollTo = useRef<(line: number) => void>(() => {});
   const [scrollback, setScrollback] = useState<Scrollback>({ history: 0, position: 0 });
   const [rows, setRows] = useState(24);
+  const [bang, setBang] = useState<{ command: string; x: number; y: number } | null>(null);
+  const runBang = useRef<(command: string) => void>(() => {});
+  const focusTerm = useRef<() => void>(() => {});
 
   useEffect(() => {
     const term = new XTerm({ cursorBlink: true, fontFamily: "Menlo, monospace", fontSize: 15, scrollback: 0 });
@@ -24,6 +29,7 @@ export function Terminal({ path }: { path: string }) {
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon());
     term.open(container.current!);
+    focusTerm.current = () => term.focus();
     fit.fit();
     setRows(term.rows);
 
@@ -95,6 +101,30 @@ export function Terminal({ path }: { path: string }) {
     };
     screen.addEventListener("touchstart", onTouchStart, { passive: true });
     screen.addEventListener("touchmove", onTouchMove, { passive: false });
+    // Claude Code prints `! <command>` for the user to run; make it clickable (Run or Copy).
+    const links = term.registerLinkProvider({
+      provideLinks(line, callback) {
+        const buffer = term.buffer.active;
+        const lines = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true) ?? "");
+        const found = findBangCommand(lines, term.cols, line - 1);
+        if (!found) return callback(undefined);
+        callback([
+          {
+            text: found.command,
+            range: { start: { x: found.start.x + 1, y: found.start.y + 1 }, end: { x: found.end.x, y: found.end.y + 1 } },
+            activate: (event) => setBang({ command: found.command, x: event.clientX, y: event.clientY }),
+          },
+        ]);
+      },
+    });
+    // `!` goes alone so Claude Code enters bash mode instead of reading a pasted chunk, and Enter
+    // goes alone so a long command is not taken as a paste containing a newline.
+    runBang.current = (command) => {
+      const send = (text: string) => socket.readyState === WebSocket.OPEN && socket.send(encoder.encode(text));
+      send("!");
+      setTimeout(() => send(command), 50);
+      setTimeout(() => send("\r"), 100);
+    };
     socket.onclose = () => term.write("\r\n[disconnected]\r\n");
     term.onData((data) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
@@ -108,6 +138,7 @@ export function Terminal({ path }: { path: string }) {
     term.focus();
 
     return () => {
+      links.dispose();
       cancelAnimationFrame(frame);
       observer.disconnect();
       screen.removeEventListener("touchstart", onTouchStart);
@@ -143,6 +174,24 @@ export function Terminal({ path }: { path: string }) {
           <div className="terminal-thumb" style={{ height: `${thumb * 100}%`, top: `${top * 100}%` }} />
         </div>
       )}
+      <DropdownMenu open={bang !== null} onOpenChange={(open) => !open && setBang(null)}>
+        <DropdownMenuTrigger asChild>
+          <span className="fixed size-0" style={{ left: bang?.x ?? 0, top: bang?.y ?? 0 }} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            focusTerm.current();
+          }}
+        >
+          <div className="max-w-[28rem] truncate px-2 py-1 font-mono text-xs text-muted-foreground" title={bang?.command}>
+            {bang?.command}
+          </div>
+          <DropdownMenuItem onSelect={() => bang && runBang.current(bang.command)}>Run in session</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => bang && void copyText(bang.command)}>Copy</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
