@@ -35,6 +35,7 @@ function seed() {
     join(ws, "T-3-approve/workitem.md"),
     "---\ntitle: Approve me\ntype: feature\nstage: ready_for_development\nboard: default\napproved: false\nagent_status: ok\nissue: T-3\n---\n\n# Approve\n",
   );
+  write(join(ws, "T-3-approve/long.md"), `# Long\n\n${Array.from({ length: 120 }, (_, i) => `Paragraph ${i}.`).join("\n\n")}\n`);
   write(
     join(ws, "boards/research.json"),
     JSON.stringify({ repo, brief_sections: [], entry: "idea", stages: [{ name: "idea", next: ["findings"] }, { name: "findings", next: [] }] }),
@@ -556,6 +557,19 @@ test("the Files tab lists the workitem folder and previews a file", async ({ pag
   const frame = page.frameLocator(".file-preview iframe").locator("body");
   await expect(frame).toContainText("Draft → ä");
   await expect(frame).toContainText("scripted");
+});
+
+test("the Files tab keeps the whole list when a tall file is selected", async ({ page }) => {
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  await page.goto(`${base.split("#")[0]}#demo/T-3-approve/files`);
+  const list = page.locator(".file-list");
+  await expect(list.getByRole("button")).toHaveText([/long\.md/, /workitem\.md/]);
+  await list.getByRole("button", { name: /long\.md/ }).click();
+  await expect(page.locator(".file-preview").getByRole("heading", { name: "Long" })).toBeVisible();
+  // overflow-hidden clips a list squeezed to its borders, yet Playwright still calls its buttons visible.
+  const rows = await list.getByRole("button").evaluateAll((bs) => bs.reduce((h, b) => h + b.getBoundingClientRect().height, 0));
+  expect((await list.boundingBox())!.height).toBeGreaterThanOrEqual(rows);
 });
 
 test("the Learnings button shows and edits the learnings of the board on screen", async ({ page }) => {
