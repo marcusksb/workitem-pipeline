@@ -110,7 +110,8 @@ struct Launch<'a> {
     dirs: &'a [PathBuf],
     /// Claude's `--settings` (hooks, permissions); the other kinds get the same from their glue.
     claude_settings: OsString,
-    /// The stage's model (decision 60), passed through unchanged.
+    /// The session's model: the starting action's (decision 92), else the stage's (decision
+    /// 60), passed through unchanged.
     model: Option<&'a str>,
     /// The item's `workitem` MCP server (decision 61); item sessions only.
     mcp: Option<&'a Mcp>,
@@ -149,7 +150,7 @@ fn agent_args(state: &AppState, kind: AgentKind, launch: &Launch, env: &mut Vec<
     Ok(args)
 }
 
-/// The stage's model (decision 60) in `kind`'s flag. opencode wants `provider/model` and refuses
+/// The session's model (decisions 60, 92) in `kind`'s flag. opencode wants `provider/model` and refuses
 /// a Claude alias like `opus`, so it gets none and uses its own default.
 fn model_args(kind: AgentKind, model: &str) -> Vec<OsString> {
     match kind {
