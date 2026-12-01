@@ -110,7 +110,7 @@ struct Launch<'a> {
     dirs: &'a [PathBuf],
     /// Claude's `--settings` (hooks, permissions); the other kinds get the same from their glue.
     claude_settings: OsString,
-    /// The session's model: the starting action's (decision 92), else the stage's (decision
+    /// The session's model: the starting action's (decision 93), else the stage's (decision
     /// 60), passed through unchanged.
     model: Option<&'a str>,
     /// The item's `workitem` MCP server (decision 61); item sessions only.
@@ -150,7 +150,7 @@ fn agent_args(state: &AppState, kind: AgentKind, launch: &Launch, env: &mut Vec<
     Ok(args)
 }
 
-/// The session's model (decisions 60, 92) in `kind`'s flag. opencode wants `provider/model` and refuses
+/// The session's model (decisions 60, 93) in `kind`'s flag. opencode wants `provider/model` and refuses
 /// a Claude alias like `opus`, so it gets none and uses its own default.
 fn model_args(kind: AgentKind, model: &str) -> Vec<OsString> {
     match kind {
@@ -218,7 +218,7 @@ fn program(state: &AppState, agent: &Agent) -> Result<OsString, String> {
     config::resolve_executable(name).map(OsString::from).ok_or_else(|| format!("agent '{name}' not found"))
 }
 
-/// The session's model: the `model` of the action that starts it (decision 92), else the stage's.
+/// The session's model: the `model` of the action that starts it (decision 93), else the stage's.
 fn chosen_model(action: Option<&str>, stage: impl FnOnce() -> Option<String>) -> Option<String> {
     action.map(str::to_string).or_else(stage)
 }
