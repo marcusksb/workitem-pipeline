@@ -13,6 +13,7 @@ import { PrConversation } from "./PrConversation";
 import { PrStatus } from "./PrStatus";
 import { StageActions } from "./StageActions";
 import { Files } from "./Files";
+import { FollowUps } from "./FollowUps";
 import { FollowUpsChip } from "./FollowUpsChip";
 import { Info } from "./Info";
 import { IssueBadge } from "./LinkBadges";
@@ -30,6 +31,7 @@ import {
   IconFolder,
   IconGitPullRequest,
   IconInfo,
+  IconListChecks,
   IconLink,
   IconListTree,
   IconMessage,
@@ -152,23 +154,12 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
       mounted.current = false;
     };
   }, []);
-  /** Set by the follow-ups chip; the brief scrolls to its `## Follow-ups` once it is shown. */
-  const [jump, setJump] = useState(false);
   const family = items.filter((i) => i.workspace === item.workspace);
   const children = family.filter((i) => i.parent === item.dir);
   const blockedChildren = children.filter(isBlocked).length;
   const waitsOn = openDependencies(live, items, pipelines).length;
   /** A blocked parent without a session is most likely held up by its children (the features board's watcher blocks it for them). */
   const tab = routeTab ?? (!live.session && isBlocked(live) && blockedChildren > 0 ? "children" : live.session || isBlocked(live) ? "terminal" : "brief");
-  useEffect(() => {
-    if (!jump || tab !== "brief" || editing !== undefined || !detail) return;
-    // A tab's content mounts one render after the tab changes (Radix Presence), so wait a frame.
-    const frame = requestAnimationFrame(() => {
-      setJump(false);
-      document.getElementById("follow-ups")?.scrollIntoView({ block: "start" });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [jump, tab, editing, detail]);
   const kindIcon = KIND_ICONS[live.kind.trim().toLowerCase()];
   const path = itemTerminal(item.workspace, item.dir);
   const edit = () => {
@@ -213,13 +204,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
             </Button>
           </div>
           <Properties item={live} pipelines={pipelines} onBoard={onBoard}>
-            <FollowUpsChip
-              followUps={live.follow_ups}
-              onClick={() => {
-                setJump(true);
-                onTab("brief");
-              }}
-            />
+            <FollowUpsChip followUps={live.follow_ups} onClick={() => onTab("follow-ups")} />
           </Properties>
           {isBlocked(live) && <BlockedBar item={live} runner={runner} onStartAgent={live.session ? undefined : startAgent} />}
           {live.gate && <GateBar item={live} gate={live.gate} runner={runner} onDiscuss={live.session ? undefined : discuss} />}
@@ -233,6 +218,11 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
               <TabsTrigger value="brief">
                 <IconFileText />
                 Brief
+              </TabsTrigger>
+              <TabsTrigger value="follow-ups">
+                <IconListChecks />
+                Follow-ups
+                {live.follow_ups.length > 0 && <Badge variant="wait">{live.follow_ups.length}</Badge>}
               </TabsTrigger>
               <TabsTrigger value="info">
                 <IconInfo />
@@ -320,6 +310,9 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
                 {detail ? <BriefView item={live} body={stripFrontmatter(detail.content)} onSaved={() => void reload()} /> : <Muted>Loading…</Muted>}
               </div>
             )}
+          </TabsContent>
+          <TabsContent value="follow-ups" className={scroll}>
+            {detail ? <FollowUps item={live} content={detail.content} onSaved={() => void reload()} onDirtyChange={onEditingChange} /> : <Muted>Loading…</Muted>}
           </TabsContent>
           <TabsContent value="info" className={scroll}>
             {detail ? <Info item={live} content={detail.content} onSaved={() => void reload()} onDirtyChange={onEditingChange} /> : <Muted>Loading…</Muted>}
