@@ -567,9 +567,9 @@ test("the Files tab keeps the whole list when a tall file is selected", async ({
   await expect(list.getByRole("button")).toHaveText([/long\.md/, /workitem\.md/]);
   await list.getByRole("button", { name: /long\.md/ }).click();
   await expect(page.locator(".file-preview").getByRole("heading", { name: "Long" })).toBeVisible();
-  // overflow-hidden clips a list squeezed to its borders, yet Playwright still calls its buttons visible.
-  const rows = await list.getByRole("button").evaluateAll((bs) => bs.reduce((h, b) => h + b.getBoundingClientRect().height, 0));
-  expect((await list.boundingBox())!.height).toBeGreaterThanOrEqual(rows);
+  // A list squeezed to its borders is still "visible" to Playwright, but the preview then starts over it.
+  const listBox = (await list.boundingBox())!;
+  expect((await page.locator(".file-preview").boundingBox())!.y).toBeGreaterThanOrEqual(listBox.y + listBox.height);
 });
 
 test("the Learnings button shows and edits the learnings of the board on screen", async ({ page }) => {

@@ -124,7 +124,7 @@ export function Files({ item, onUnauthorized }: { item: Item; onUnauthorized: ()
       {!files && !error && <Muted>Loading…</Muted>}
       {files && files.length === 0 && <Muted>No files.</Muted>}
       {files && files.length > 0 && (
-        <ul className="file-list min-h-fit overflow-hidden rounded-lg border border-border">
+        <ul className="file-list overflow-clip rounded-lg border border-border">
           {files.map((f) => (
             <li key={f.path} className="border-border not-first:border-t">
               <button
