@@ -4,7 +4,10 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import { terminalUrl } from "./api";
+import { isRawCopy, type Row, unwrapRows } from "./terminalCopy";
 import { isBrowserTabShortcut } from "./terminalKeys";
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 type Scrollback = { history: number; position: number };
 
@@ -76,15 +79,42 @@ export function Terminal({ path }: { path: string }) {
       return false;
     });
     // Shift+PageUp/PageDown scroll history; browser tab shortcuts (Ctrl+Tab, Ctrl+PageUp/PageDown)
-    // go to the browser, since xterm would send and cancel them; other keys go to the agent.
+    // go to the browser, since xterm would send and cancel them; Alt+Cmd/Ctrl+C copies the selection
+    // without unwrapping; other keys go to the agent.
     term.attachCustomKeyEventHandler((event) => {
       if (isBrowserTabShortcut(event)) return false;
+      if (isRawCopy(event, isMac)) {
+        if (event.type === "keydown" && term.hasSelection()) {
+          event.preventDefault();
+          void navigator.clipboard.writeText(term.getSelection());
+        }
+        return false;
+      }
       if (event.type !== "keydown" || !event.shiftKey || (event.key !== "PageUp" && event.key !== "PageDown")) return true;
       scrollTo.current(exact + (event.key === "PageUp" ? 1 : -1) * Math.max(1, term.rows - 1));
       return false;
     });
-    let touchY: number | null = null;
     const screen = container.current!;
+    // xterm's own copy listener on its element runs first; this replaces the text it put on the
+    // clipboard with one where rows the program wrapped for width are joined (decision 91).
+    const onCopy = (event: ClipboardEvent) => {
+      const range = term.getSelectionPosition();
+      if (!range || !event.clipboardData) return;
+      const rows: Row[] = [];
+      for (let y = range.start.y; y <= range.end.y; y++) {
+        const line = term.buffer.active.getLine(y);
+        if (!line) return;
+        const start = y === range.start.y ? range.start.x : 0;
+        const end = y === range.end.y ? range.end.x : undefined;
+        const selected = line.translateToString(false, start, end).replace(/\u00a0/g, " ");
+        rows.push({ text: line.translateToString(), selected, wrapped: line.isWrapped });
+      }
+      // A column selection (Alt-drag) covers other cells than these rows; keep xterm's text then.
+      if (unwrapRows(rows, Infinity) !== term.getSelection().replace(/\r\n/g, "\n")) return;
+      event.clipboardData.setData("text/plain", unwrapRows(rows, term.cols));
+    };
+    screen.addEventListener("copy", onCopy);
+    let touchY: number | null = null;
     const onTouchStart = (event: TouchEvent) => (touchY = event.touches[0].clientY);
     const onTouchMove = (event: TouchEvent) => {
       if (touchY === null) return;
@@ -110,6 +140,7 @@ export function Terminal({ path }: { path: string }) {
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      screen.removeEventListener("copy", onCopy);
       screen.removeEventListener("touchstart", onTouchStart);
       screen.removeEventListener("touchmove", onTouchMove);
       socket.close();
