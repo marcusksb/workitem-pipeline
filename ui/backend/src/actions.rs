@@ -253,17 +253,17 @@ pub async fn run_handler(
     let handler = body.and_then(|Json(run)| run.handler);
     let (workspace, path, item) = find(&state, &workspace, &dir)?;
     let stage = stage_of(&state, &workspace, &item)?;
-    start_handler(&state, &workspace, &path, &item, &stage, handler.as_deref()).await
+    start_handler(&state, &workspace, &path, &item, &stage, handler.as_deref(), None).await
 }
 
 /// `dispatch::run_handler` under `busy`, refused while the item has a session.
-async fn start_handler(state: &AppState, workspace: &Workspace, path: &Path, item: &Workitem, stage: &Stage, handler: Option<&str>) -> Result<(StatusCode, Json<Launched>)> {
+async fn start_handler(state: &AppState, workspace: &Workspace, path: &Path, item: &Workitem, stage: &Stage, handler: Option<&str>, model: Option<&str>) -> Result<(StatusCode, Json<Launched>)> {
     let dir = &item.dir;
     let _busy = state.busy.lock().await;
     if has_session(state, workspace, dir).await {
         return Err(conflict(format!("{dir} already has a session")));
     }
-    crate::dispatch::run_handler(state, workspace, item, path, stage, handler).await.map_err(|e| match e {
+    crate::dispatch::run_handler(state, workspace, item, path, stage, handler, model).await.map_err(|e| match e {
         // The handler itself is unusable: not a state that retrying fixes.
         RunError::Handler(message) => ApiError(StatusCode::UNPROCESSABLE_ENTITY, message),
         RunError::Refused(message) => conflict(message),
@@ -367,7 +367,7 @@ async fn launch_item_session(
     };
     let session = format!("wi-{dir}");
     set_status(path, "working").map_err(internal)?;
-    if let Err(e) = launch::spawn(state, &session, workspace, Scope::Item(place), &prompt).await {
+    if let Err(e) = launch::spawn(state, &session, workspace, Scope::Item(place), &prompt, None).await {
         let _ = set_status(path, &item.agent_status);
         return Err(conflict(e));
     }
@@ -385,7 +385,7 @@ pub async fn run_action(State(state): State<Shared>, UrlPath((workspace, dir, id
     let action = stage.actions.iter().find(|a| a.label == id && a.matches(&item.fields));
     let action = action.ok_or_else(|| conflict(format!("{dir} has no action '{id}' in stage {} now", item.stage)))?;
     if let Some(skill) = &action.skill {
-        return Ok(start_handler(&state, &workspace, &path, &item, &stage, Some(skill)).await?.into_response());
+        return Ok(start_handler(&state, &workspace, &path, &item, &stage, Some(skill), action.model.as_deref()).await?.into_response());
     }
     let script = action.script.as_deref().unwrap_or_default();
     let repo = repo_of(&state, &workspace, &item)?;
@@ -521,7 +521,7 @@ pub async fn create(
     let session = agent_session_name("wi-new-");
     let prompt = launch::create_prompt(&state, &workspace, &session, body.input.trim(), &board).map_err(conflict)?;
     let _busy = state.busy.lock().await;
-    launch::spawn(&state, &session, &workspace, Scope::Workspace, &prompt).await.map_err(conflict)?;
+    launch::spawn(&state, &session, &workspace, Scope::Workspace, &prompt, None).await.map_err(conflict)?;
     Ok((StatusCode::ACCEPTED, Json(Launched { session })))
 }
 
@@ -549,6 +549,6 @@ pub async fn fix_board(
     let session = agent_session_name("wi-new-fix-");
     let prompt = launch::fix_board_prompt(&state, &workspace, &board, resolved.error.as_deref(), &problems, &session);
     let _busy = state.busy.lock().await;
-    launch::spawn(&state, &session, &workspace, Scope::Workspace, &prompt).await.map_err(conflict)?;
+    launch::spawn(&state, &session, &workspace, Scope::Workspace, &prompt, None).await.map_err(conflict)?;
     Ok((StatusCode::ACCEPTED, Json(Launched { session })))
 }
