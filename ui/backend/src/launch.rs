@@ -54,13 +54,13 @@ impl Place<'_> {
 /// existing or to create, in `WORKITEM_WORKTREE` (decision 80); on a board without a repo it
 /// starts in the item folder with the workspace and every board's repo added. A workspace session
 /// starts in the workspace folder with every board's repo added.
-pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: &str) -> Result<(), String> {
+pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: &str, model_override: Option<&str>) -> Result<(), String> {
     let mut env = vec![format!("WORKITEM_WORKSPACE={}", workspace.dir.display())];
     let mut dirs: Vec<PathBuf> = vec![];
     let mut model = None;
     let cwd = match scope {
         Scope::Item(place) => {
-            model = stage_model(state, workspace, place);
+            model = chosen_model(model_override, || stage_model(state, workspace, place));
             env.push(format!("WORKITEM={}", place.dir));
             env.push(format!("WORKITEM_FILE={}", place.file().display()));
             dirs.push(workspace.dir.clone());
@@ -110,7 +110,8 @@ struct Launch<'a> {
     dirs: &'a [PathBuf],
     /// Claude's `--settings` (hooks, permissions); the other kinds get the same from their glue.
     claude_settings: OsString,
-    /// The stage's model (decision 60), passed through unchanged.
+    /// The session's model: the starting action's (decision 93), else the stage's (decision
+    /// 60), passed through unchanged.
     model: Option<&'a str>,
     /// The item's `workitem` MCP server (decision 61); item sessions only.
     mcp: Option<&'a Mcp>,
@@ -149,7 +150,7 @@ fn agent_args(state: &AppState, kind: AgentKind, launch: &Launch, env: &mut Vec<
     Ok(args)
 }
 
-/// The stage's model (decision 60) in `kind`'s flag. opencode wants `provider/model` and refuses
+/// The session's model (decisions 60, 93) in `kind`'s flag. opencode wants `provider/model` and refuses
 /// a Claude alias like `opus`, so it gets none and uses its own default.
 fn model_args(kind: AgentKind, model: &str) -> Vec<OsString> {
     match kind {
@@ -217,8 +218,13 @@ fn program(state: &AppState, agent: &Agent) -> Result<OsString, String> {
     config::resolve_executable(name).map(OsString::from).ok_or_else(|| format!("agent '{name}' not found"))
 }
 
+/// The session's model: the `model` of the action that starts it (decision 93), else the stage's.
+fn chosen_model(action: Option<&str>, stage: impl FnOnce() -> Option<String>) -> Option<String> {
+    action.map(str::to_string).or_else(stage)
+}
+
 /// The `model` of the stage the item is in now (decision 60), so every session of the item,
-/// handler, fixer or one started by hand, runs on it.
+/// handler, fixer or one started by hand, runs on it unless an action names its own.
 fn stage_model(state: &AppState, workspace: &Workspace, place: &Place) -> Option<String> {
     let (item, _) = workitem::read(workspace, place.dir)?;
     state.pipeline(workspace, place.board).pipeline?.stage(&item.stage)?.model.clone()
@@ -750,6 +756,13 @@ mod tests {
 
     fn fixer_prompts(place: &Place, repo: &Path) -> Vec<String> {
         Fixer::ALL.iter().map(|&f| fix_prompt(place, repo, "#7", f, &bundled(f))).collect()
+    }
+
+    #[test]
+    fn an_action_model_wins_over_the_stage_model() {
+        assert_eq!(chosen_model(Some("opus"), || Some("haiku".into())).as_deref(), Some("opus"));
+        assert_eq!(chosen_model(None, || Some("haiku".into())).as_deref(), Some("haiku"));
+        assert_eq!(chosen_model(None, || None), None);
     }
 
     #[test]

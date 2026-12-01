@@ -88,7 +88,7 @@ fn instructions_of(state: &AppState, workspace: &Workspace, item: &Workitem, sou
 /// Starts the handler of the item's stage as `wi-<dir>` and marks the item `working`; a failed
 /// start blocks it with the cause, so it is not retried blindly. Shared by the dispatcher and `workitem-run-item`. The caller holds
 /// `AppState::busy` and has checked that the item is idle.
-pub async fn launch_handler(state: &AppState, workspace: &Workspace, item: &Workitem, path: &Path, stage: &Stage, instructions: &str) -> Result<(), String> {
+pub async fn launch_handler(state: &AppState, workspace: &Workspace, item: &Workitem, path: &Path, stage: &Stage, instructions: &str, model: Option<&str>) -> Result<(), String> {
     let name = format!("wi-{}", item.dir);
     let block = |error: &str| {
         let _ = set_status(path, &format!("blocked: {}", error.split_whitespace().collect::<Vec<_>>().join(" ")));
@@ -101,7 +101,7 @@ pub async fn launch_handler(state: &AppState, workspace: &Workspace, item: &Work
     let place = launch::Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
     let _ = set_status(path, "working");
     let prompt = launch::handler_prompt(state, &place, stage, instructions);
-    launch::spawn(state, &name, workspace, launch::Scope::Item(&place), &prompt).await.map_err(|e| {
+    launch::spawn(state, &name, workspace, launch::Scope::Item(&place), &prompt, model).await.map_err(|e| {
         let error = format!("cannot start {name}: {e}");
         block(&error);
         error
@@ -110,8 +110,8 @@ pub async fn launch_handler(state: &AppState, workspace: &Workspace, item: &Work
 
 /// What `workitem-run-item` does: starts the stage handler of an idle item, with the same
 /// instructions the dispatcher would use, or the named `handler` instead for this one run.
-/// Policy (when, how often, attempt caps) is the caller's.
-pub async fn run_handler(state: &AppState, workspace: &Workspace, item: &Workitem, path: &Path, stage: &Stage, handler: Option<&str>) -> Result<(), RunError> {
+/// Policy (when, how often, attempt caps) is the caller's. `model` overrides the stage's for this session.
+pub async fn run_handler(state: &AppState, workspace: &Workspace, item: &Workitem, path: &Path, stage: &Stage, handler: Option<&str>, model: Option<&str>) -> Result<(), RunError> {
     let source = match handler {
         Some(name) => Source::Skill(name),
         None => source_of(stage).ok_or_else(|| RunError::Refused(format!("stage {} has no handler to run", stage.name)))?,
@@ -120,7 +120,7 @@ pub async fn run_handler(state: &AppState, workspace: &Workspace, item: &Workite
         return Err(RunError::Refused(format!("{} is {}, not ok", item.dir, item.agent_status)));
     }
     let instructions = instructions_of(state, workspace, item, &source).map_err(RunError::Handler)?;
-    launch_handler(state, workspace, item, path, stage, &instructions).await.map_err(RunError::Refused)
+    launch_handler(state, workspace, item, path, stage, &instructions, model).await.map_err(RunError::Refused)
 }
 
 /// Why `run_handler` did not start anything: the stage's handler cannot be used (not found, bad

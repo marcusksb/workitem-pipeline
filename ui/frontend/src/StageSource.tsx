@@ -56,6 +56,7 @@ function Action({ action }: { action: ActionSource }) {
           Arguments: <code className="font-mono">{action.args.join(" ")}</code>
         </Muted>
       )}
+      {action.model && <Muted>Model: {action.model}</Muted>}
       <File source={action.source} />
     </section>
   );

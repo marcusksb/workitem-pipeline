@@ -2164,7 +2164,7 @@ async fn stage_source_shows_the_files_the_dispatcher_resolves() {
                 {"name":"gate"},
                 {"name":"lost","handler":"nope","auto":true},
                 {"name":"watched","watch":{"every":"1d","command":"no-such-script"}},
-                {"name":"acting","actions":[{"label":"Merge","script":"pr","args":["merge"],"when":{"pr_state":"open","pr_merge":"mergeable"},"confirm":"Merge it?"},{"label":"Deploy","script":"no-such-action"},{"label":"Check","skill":"no-such-skill"},{"label":"QA","skill":"my-qa"}]}]"#,
+                {"name":"acting","actions":[{"label":"Merge","script":"pr","args":["merge"],"when":{"pr_state":"open","pr_merge":"mergeable"},"confirm":"Merge it?"},{"label":"Deploy","script":"no-such-action"},{"label":"Check","skill":"no-such-skill"},{"label":"QA","skill":"my-qa","model":"opus"}]}]"#,
         ),
     )
     .unwrap();
@@ -2233,6 +2233,8 @@ async fn stage_source_shows_the_files_the_dispatcher_resolves() {
     assert!(actions[1]["confirm"].is_null() && actions[1]["when"].as_object().unwrap().is_empty());
     assert_eq!(actions[1]["source"]["error"], problems["acting"][0], "the dialog says what the board says");
     assert_eq!(actions[2]["source"]["error"], problems["acting"][1]);
+    assert_eq!(actions[3]["model"], "opus");
+    assert!(actions[0]["model"].is_null());
     assert_eq!(actions[3]["source"]["origin"], "board");
     assert!(actions[3]["source"]["content"].as_str().unwrap().contains("BOARD QA"));
     assert!(qa["actions"].as_array().unwrap().is_empty());
@@ -2487,7 +2489,7 @@ async fn a_prompt_over_the_tmux_command_limit_reaches_the_agent_unchanged() {
     let project = w.state.store.workspace("app").unwrap();
     // tmux refuses commands over about 16 KB; the prompt must not be part of one.
     let prompt = format!("{}\n'quotes' \"and\" $(no expansion) `here`\n\n", "x".repeat(20_000));
-    workload::launch::spawn(&w.state, "wi-big", &project, workload::launch::Scope::Workspace, &prompt).await.unwrap();
+    workload::launch::spawn(&w.state, "wi-big", &project, workload::launch::Scope::Workspace, &prompt, None).await.unwrap();
     eventually("the agent ran", || !args_log(&w).is_empty()).await;
     let log = args_log(&w);
     let (args, _settings) = log.split_once("\nsettings=").unwrap();
