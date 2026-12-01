@@ -14,8 +14,8 @@ timeout does not kill it; its output goes to INTAKE_LOG.
 import json, os, subprocess, sys, time
 
 INTAKE_EVERY = 600
-INTAKE_STAMP = os.path.expanduser("~/.cache/workitem-pipeline/{board}-pr-review-intake.stamp")
-INTAKE_LOG = os.path.expanduser("~/.cache/workitem-pipeline/{board}-pr-review-intake.log")
+INTAKE_STAMP = os.path.expanduser("~/.cache/workload/{board}-pr-review-intake.stamp")
+INTAKE_LOG = os.path.expanduser("~/.cache/workload/{board}-pr-review-intake.log")
 
 def start_intake():
     board = f'{os.environ["WORKITEM_WORKSPACE"]}-{os.environ["WORKITEM_BOARD"]}'

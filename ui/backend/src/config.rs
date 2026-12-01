@@ -186,13 +186,24 @@ pub struct Store {
 }
 
 impl Store {
-    /// `WORKITEM_UI_HOME`, else `~/.workitems-pipeline`.
+    /// `WORKLOAD_HOME`, else `~/.workload`.
     pub fn default_root() -> PathBuf {
-        if let Some(path) = std::env::var_os("WORKITEM_UI_HOME") {
+        if let Some(path) = std::env::var_os("WORKLOAD_HOME") {
             return path.into();
         }
         let home = std::env::var_os("HOME").expect("HOME is not set");
-        Path::new(&home).join(".workitems-pipeline")
+        Path::new(&home).join(".workload")
+    }
+
+    /// Renames `<home>/.workitems-pipeline` (the root before the rename to Workload) to
+    /// `<home>/.workload`, once: only when the old folder exists and the new one does not.
+    pub fn move_legacy_root(home: &Path) -> io::Result<bool> {
+        let (old, new) = (home.join(".workitems-pipeline"), home.join(".workload"));
+        if new.exists() || !old.is_dir() {
+            return Ok(false);
+        }
+        fs::rename(&old, &new)?;
+        Ok(true)
     }
 
     /// The config file of the UI before workspaces, whose token and port a first start takes over.
@@ -259,7 +270,7 @@ impl Store {
                 (settings, None)
             }
             Err(error) => {
-                eprintln!("workitem-ui: {name}: {error}");
+                eprintln!("workload: {name}: {error}");
                 (known.get(name).cloned().unwrap_or_default(), Some(error))
             }
         };
@@ -421,6 +432,20 @@ fn save(path: &Path, config: &Config) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_root_moves_once_and_never_over_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        assert!(!Store::move_legacy_root(home).unwrap(), "nothing to move");
+        fs::create_dir_all(home.join(".workitems-pipeline/workspaces")).unwrap();
+        assert!(Store::move_legacy_root(home).unwrap());
+        assert!(home.join(".workload/workspaces").is_dir() && !home.join(".workitems-pipeline").exists());
+        assert!(!Store::move_legacy_root(home).unwrap(), "only the new one is left alone");
+        fs::create_dir_all(home.join(".workitems-pipeline")).unwrap();
+        assert!(!Store::move_legacy_root(home).unwrap(), "an existing new root wins");
+        assert!(home.join(".workitems-pipeline").is_dir());
+    }
 
     #[test]
     fn creates_token_file_with_private_mode_and_reloads() {

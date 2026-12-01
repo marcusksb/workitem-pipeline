@@ -4,14 +4,14 @@ How the system works today. The history and rationale are in [`decisions.md`](de
 
 ## Parts
 
-- **Pipeline** (`skills/`): the handler skills and `skills/workitem-pipeline/` (board template `pipeline.json`, `bin/`, `watch/`, `hooks.json`, agent glue in `agents/`).
+- **Pipeline** (`skills/`): the handler skills and `skills/workload/` (board template `pipeline.json`, `bin/`, `watch/`, `hooks.json`, agent glue in `agents/`).
 - **Workload** (`ui/`): Rust backend (axum) with the React frontend embedded. It runs the dispatcher and watchers, launches agent sessions in tmux and serves a browser terminal.
 
 The workitem files are the source of truth; tmux only tells whether a session is alive.
 
 ## Files
 
-The root is `~/.workitems-pipeline/` (`WORKITEM_UI_HOME`). It holds `config.toml` (token, port, default `agent`; mode 0600), `paused.json`, `watch.json`, `mcp/` and `workspaces/<name>/`. Every folder in `workspaces/` named `[A-Za-z0-9_-]+` is a workspace (44). A workspace is personal (not in git; repo paths are absolute) and holds:
+The root is `~/.workload/` (`WORKLOAD_HOME`). It holds `config.toml` (token, port, default `agent`; mode 0600), `paused.json`, `watch.json`, `mcp/` and `workspaces/<name>/`. On start, when `WORKLOAD_HOME` is unset, `~/.workload` is missing and `~/.workitems-pipeline` exists, the backend renames the old folder once (92). Every folder in `workspaces/` named `[A-Za-z0-9_-]+` is a workspace (44). A workspace is personal (not in git; repo paths are absolute) and holds:
 
 - `<dir>/workitem.md`: one item per folder, flat. The folder may hold other files (shown in the Files tab) and `questions.json` (61).
 - `boards/<board>.json`, plus `boards/<board>/{skills/,watch/,learnings.md}`.
@@ -108,7 +108,7 @@ One workspace in view. The sidebar has the workspace switcher, Search ⌘K, boar
 
 ## Backend
 
-Binds `127.0.0.1` (`WORKITEM_UI_HOST`), port 7373 (`WORKITEM_UI_PORT`). The Host header must be `127.0.0.1` or `localhost` with the server's port, or a name in `WORKITEM_UI_ALLOWED_HOSTS` (comma list of names, IPs or URLs such as `https://foo.bar.com`; only the name counts) with any port or none; remote access binds `0.0.0.0` and lists the machine's name there, or a reverse proxy's public URL, and the server prints one `#token=` URL per accepted name (a URL entry as given). Auth: a random token in `config.toml`; the printed `#token=` URL is posted once to `/api/login` for an `HttpOnly; SameSite=Strict` cookie. Scripts and the MCP server use `Authorization: Bearer <token>`. WebSockets also check that `Origin` is `http://` or `https://` plus the Host.
+Binds `127.0.0.1` (`WORKLOAD_HOST`), port 7373 (`WORKLOAD_PORT`). The Host header must be `127.0.0.1` or `localhost` with the server's port, or a name in `WORKLOAD_ALLOWED_HOSTS` (comma list of names, IPs or URLs such as `https://foo.bar.com`; only the name counts) with any port or none; remote access binds `0.0.0.0` and lists the machine's name there, or a reverse proxy's public URL, and the server prints one `#token=` URL per accepted name (a URL entry as given). Auth: a random token in `config.toml`; the printed `#token=` URL is posted once to `/api/login` for an `HttpOnly; SameSite=Strict` cookie. Scripts and the MCP server use `Authorization: Bearer <token>`. WebSockets also check that `Origin` is `http://` or `https://` plus the Host.
 
 The frontend polls; nothing is pushed. Routes (`lib.rs`):
 
@@ -118,7 +118,7 @@ The frontend polls; nothing is pushed. Routes (`lib.rs`):
 - `/api/workspaces/{workspace}/create`, `DELETE /api/sessions/{workspace}/{name}`, `/api/plans/{workspace}/{id}` (and `.../resume`, `POST /api/workspaces/{workspace}/plans`), `/api/mcp/{workspace}/{dir}`.
 - `/ws/terminal/{workspace}/{dir}`, `/ws/session/{workspace}/{name}`: `tmux attach` on a PTY; closing the socket keeps the session.
 
-`AppState.busy` serialises launches and dispatcher passes. Env: `WORKITEM_UI_HOME`, `_HOST`, `_ALLOWED_HOSTS`, `_PORT`, `_TMUX_SOCKET`, `_SKILLS` (default `~/.claude/skills`), `_CLAUDE`, `_GH`, `_BKT`, `_DISPATCH=off`.
+`AppState.busy` serialises launches and dispatcher passes. Env: `WORKLOAD_HOME`, `_HOST`, `_ALLOWED_HOSTS`, `_PORT`, `_TMUX_SOCKET`, `_SKILLS` (default `~/.claude/skills`), `_CLAUDE`, `_GH`, `_BKT`, `_DISPATCH=off`.
 
 ## Non-goals
 

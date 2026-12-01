@@ -64,7 +64,7 @@ async fn has_session(state: &AppState, workspace: &Workspace, dir: &str) -> bool
 /// Runs `workitem-move` on the full path, so it never depends on the backend's cwd. It may wait
 /// on the issue tracker (a stage's `issue_state`), so it runs without blocking a worker thread.
 pub async fn move_stage(state: &AppState, path: &Path, stage: &str) -> std::result::Result<(), String> {
-    let script = state.skills_dir.join("workitem-pipeline/bin/workitem-move");
+    let script = state.skills_dir.join("workload/bin/workitem-move");
     let output = tokio::process::Command::new("python3")
         .arg(script)
         .arg(path)

@@ -31,7 +31,7 @@ export function AddWorkspaceDialog({ onClose, onAdded }: { onClose: () => void; 
         <Field label="Name">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="content-delivery" pattern="[A-Za-z0-9_-]+" required autoFocus />
         </Field>
-        <Muted>Creates ~/.workitems-pipeline/workspaces/{name || "<name>"}. Add a board per repository next.</Muted>
+        <Muted>Creates ~/.workload/workspaces/{name || "<name>"}. Add a board per repository next.</Muted>
         <Button type="submit" variant="primary">
           Add
         </Button>

@@ -223,7 +223,7 @@ fn now() -> u64 {
 
 /// The first prompt: the planning rules, then what the human typed.
 fn prompt(state: &AppState, workspace: &Workspace, session: &str, input: &str) -> String {
-    let note = state.skills_dir.join("workitem-pipeline/bin/workitem-plan-note");
+    let note = state.skills_dir.join("workload/bin/workitem-plan-note");
     format!(
         "This is a planning session in workspace {workspace}, started from the Workload web UI. A human wants to think something through \
 with you: explore the code, answer questions, compare options and work towards a plan. Ask when something is unclear.\n\

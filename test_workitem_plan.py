@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-BIN = Path(__file__).parent / "skills/workitem-pipeline/bin"
+BIN = Path(__file__).parent / "skills/workload/bin"
 RECORD = "---\ntopic: t\nsummary: \nstatus: working\n---\n\n## Prompt\n\nt\n"
 
 

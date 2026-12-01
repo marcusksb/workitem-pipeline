@@ -264,8 +264,8 @@ def move_issue(path, states):
 
 def has_session(name):
     command = ["tmux"]
-    if os.environ.get("WORKITEM_UI_TMUX_SOCKET"):
-        command += ["-L", os.environ["WORKITEM_UI_TMUX_SOCKET"]]
+    if os.environ.get("WORKLOAD_TMUX_SOCKET"):
+        command += ["-L", os.environ["WORKLOAD_TMUX_SOCKET"]]
     try:
         return subprocess.run([*command, "has-session", "-t", f"={name}"], capture_output=True).returncode == 0
     except FileNotFoundError:  # no tmux, so no session

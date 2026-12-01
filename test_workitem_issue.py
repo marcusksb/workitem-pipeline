@@ -3,10 +3,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-BIN = os.path.join(HERE, "skills/workitem-pipeline/bin")
+BIN = os.path.join(HERE, "skills/workload/bin")
 ISSUE = os.path.join(BIN, "workitem-issue")
 MOVE = os.path.join(BIN, "workitem-move")
-STATUS = os.path.join(HERE, "skills/workitem-pipeline/watch/issue-status")
+STATUS = os.path.join(HERE, "skills/workload/watch/issue-status")
 
 # A stand-in for gh: logs each call (argv and GH_TOKEN) and answers from a table of argv prefixes.
 FAKE_GH = """#!/usr/bin/env python3

@@ -91,10 +91,10 @@ test.beforeAll(async () => {
   server = spawn(resolve("../backend/target/debug/workload"), [], {
     env: {
       ...process.env,
-      WORKITEM_UI_HOME: home,
-      WORKITEM_UI_PORT: String(port),
-      WORKITEM_UI_TMUX_SOCKET: socket,
-      WORKITEM_UI_DISPATCH: "off",
+      WORKLOAD_HOME: home,
+      WORKLOAD_PORT: String(port),
+      WORKLOAD_TMUX_SOCKET: socket,
+      WORKLOAD_DISPATCH: "off",
     },
   });
   base = await new Promise<string>((done, fail) => {
@@ -696,7 +696,7 @@ test("moving an item into a final stage shows a toast that opens it", async ({ p
   await page.goto(base);
   await page.getByRole("tablist", { name: "Boards" }).getByRole("tab", { name: /research/ }).click();
   await expect(page.locator(".column", { hasText: "idea" })).toContainText("Research item");
-  execFileSync("python3", [resolve("../../skills/workitem-pipeline/bin/workitem-move"), join(ws, "T-4-research/workitem.md"), "findings"]);
+  execFileSync("python3", [resolve("../../skills/workload/bin/workitem-move"), join(ws, "T-4-research/workitem.md"), "findings"]);
 
   const toast = page.locator(".toast", { hasText: "Research item" });
   await expect(toast).toContainText("Done");

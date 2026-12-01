@@ -28,7 +28,7 @@ This skill only **generates** the files. It does not implement anything and does
 
 ### Step 1 — Get the input
 
-Every tracker operation goes through `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-issue` (below: `workitem-issue`); never call Jira or GitHub issue tools yourself. The workspace's `issue_tracker` decides which tracker it talks to.
+Every tracker operation goes through `python3 ~/.claude/skills/workload/bin/workitem-issue` (below: `workitem-issue`); never call Jira or GitHub issue tools yourself. The workspace's `issue_tracker` decides which tracker it talks to.
 
 If the skill argument is an issue reference (a Jira key like `SBD-123`, a GitHub `#123`, `owner/repo#123`, or a Jira or GitHub issue URL) and `workitem-issue parse --workspace <workspace> --board <board> <argument>` accepts it, treat it as **Case A**. If it is a Sentry issue URL (contains `sentry.io`), treat it as **Case C**. Otherwise treat the argument as free text — **Case B**.
 

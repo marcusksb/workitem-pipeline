@@ -1,5 +1,5 @@
 //! What the board shows of a PR, and the PR tab. Reading the PR is the `pr-status` watch script
-//! (`skills/workitem-pipeline/watch/pr-status`), which writes `pr_*` keys into the workitem's
+//! (`skills/workload/watch/pr-status`), which writes `pr_*` keys into the workitem's
 //! frontmatter; reacting to it is `watch/pr-review`. Here the keys become the board's chips.
 use std::{collections::HashMap, path::Path, time::Duration};
 
@@ -117,7 +117,7 @@ pub struct Conversation {
 /// `WORKITEM_BKT_CONTEXT` (82) and the backend's `gh` and `bkt` binaries. Its stdout, or its
 /// message.
 pub async fn workitem_pr(state: &AppState, workspace: &Workspace, item: &Path, verb: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> {
-    let script = state.skills_dir.join("workitem-pipeline/bin/workitem-pr");
+    let script = state.skills_dir.join("workload/bin/workitem-pr");
     let mut command = tokio::process::Command::new("python3");
     command.arg(script).arg(verb).arg(item).args(args).current_dir(&workspace.dir).env("WORKITEM_GH", &state.gh).env("WORKITEM_BKT", &state.bkt).kill_on_drop(true);
     if let Some(token) = crate::github::token(state, workspace).await? {

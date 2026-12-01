@@ -7,7 +7,7 @@ from pathlib import Path
 
 import concurrent_write
 
-NOTIFY = Path(__file__).parent / "skills/workitem-pipeline/bin/workitem-notify"
+NOTIFY = Path(__file__).parent / "skills/workload/bin/workitem-notify"
 BLOCKED = "blocked: waiting for input, tmux attach -t wi-T-1-a"
 
 
