@@ -166,6 +166,9 @@ pub struct Action {
     /// Arguments for the script, passed as they are.
     #[serde(default)]
     pub args: Vec<String>,
+    /// `--model` of the session a `skill` action starts; the stage's `model` when absent (decision 91).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 impl Action {
@@ -178,7 +181,11 @@ impl Action {
         if self.label.trim().is_empty() {
             return Err("an action needs a label".into());
         }
+        if let Some(model) = self.model.as_deref().filter(|m| !valid_model(m)) {
+            return Err(format!("action '{}' has model '{model}', which is not a model name (letters, digits, . _ : - / [ ], not starting with -)", self.label));
+        }
         match (&self.skill, &self.script) {
+            (None, Some(_)) if self.model.is_some() => Err(format!("action '{}': model goes with a skill only", self.label)),
             (Some(_), None) if !self.args.is_empty() => Err(format!("action '{}': args go with a script only", self.label)),
             (Some(skill), None) if skill.is_empty() => Err(format!("action '{}' has an empty skill", self.label)),
             (None, Some(script)) if !crate::watch::valid_name(script) => {
@@ -809,10 +816,10 @@ mod tests {
     #[test]
     fn reads_stage_actions_and_rejects_the_board_for_a_bad_one() {
         let with = |action: &str| parse(&format!(r#"[{{"name":"a","actions":[{action}]}}]"#), "a");
-        let board = with(r#"{"label":"Merge","script":"pr-merge","when":{"pr_ci":"passing"},"confirm":"Sure?","args":["--x"]},{"label":"Ask","skill":"ask"}"#).unwrap();
+        let board = with(r#"{"label":"Merge","script":"pr-merge","when":{"pr_ci":"passing"},"confirm":"Sure?","args":["--x"]},{"label":"Ask","skill":"ask","model":"opus"}"#).unwrap();
         let actions = &board.stage("a").unwrap().actions;
         assert_eq!((actions[0].script.as_deref(), actions[0].confirm.as_deref(), &actions[0].args[..]), (Some("pr-merge"), Some("Sure?"), &["--x".to_string()][..]));
-        assert_eq!(actions[1].skill.as_deref(), Some("ask"));
+        assert_eq!((actions[1].skill.as_deref(), actions[1].model.as_deref(), actions[0].model.as_deref()), (Some("ask"), Some("opus"), None));
         let fields = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         assert!(actions[0].matches(&fields(&[("pr_ci", "passing"), ("x", "y")])));
         assert!(!actions[0].matches(&fields(&[("pr_ci", "failing")])) && !actions[0].matches(&fields(&[])));
@@ -827,6 +834,9 @@ mod tests {
             (r#"{"label":"X","skill":"s","args":["a"]}"#, "args"),
             (r#"{"label":"X","skill":"s"},{"label":"X","script":"x"}"#, "two actions"),
             (r#"{"label":"X","skill":"s","sript":"x"}"#, "sript"),
+            (r#"{"label":"X","script":"x","model":"opus"}"#, "skill only"),
+            (r#"{"label":"X","skill":"s","model":"--opus"}"#, "model name"),
+            (r#"{"label":"X","skill":"s","model":"son net"}"#, "model name"),
         ] {
             assert!(with(bad).unwrap_err().contains(why), "{bad}: {:?}", with(bad));
         }

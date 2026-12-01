@@ -161,7 +161,7 @@ export type Source = {
 };
 
 /** A stage's configured action (decision 89) and the skill or script it runs; `when` is sorted by key. */
-export type ActionSource = { label: string; when: Record<string, string>; confirm: string | null; args: string[]; source: Source };
+export type ActionSource = { label: string; when: Record<string, string>; confirm: string | null; args: string[]; model: string | null; source: Source };
 
 /** `model`: the `--model` of the stage's item sessions; `null` means the agent's default. */
 export type StageSource = { scripts: Source[]; prose: Source | null; fixers: Source[]; model: string | null; require_issue: boolean; actions: ActionSource[] };

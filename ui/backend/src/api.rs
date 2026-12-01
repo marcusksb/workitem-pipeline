@@ -600,6 +600,7 @@ struct ActionSource {
     when: BTreeMap<String, String>,
     confirm: Option<String>,
     args: Vec<String>,
+    model: Option<String>,
     source: Source,
 }
 
@@ -691,6 +692,7 @@ pub async fn stage_source(
             when: action.when.clone().into_iter().collect(),
             confirm: action.confirm.clone(),
             args: action.args.clone(),
+            model: action.model.clone(),
             source: file_source(&name, found, None),
         })
         .collect();
