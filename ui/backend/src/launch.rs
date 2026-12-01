@@ -217,7 +217,7 @@ fn program(state: &AppState, agent: &Agent) -> Result<OsString, String> {
     config::resolve_executable(name).map(OsString::from).ok_or_else(|| format!("agent '{name}' not found"))
 }
 
-/// The session's model: the `model` of the action that starts it (decision 91), else the stage's.
+/// The session's model: the `model` of the action that starts it (decision 92), else the stage's.
 fn chosen_model(action: Option<&str>, stage: impl FnOnce() -> Option<String>) -> Option<String> {
     action.map(str::to_string).or_else(stage)
 }

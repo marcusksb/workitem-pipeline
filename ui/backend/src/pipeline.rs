@@ -166,7 +166,7 @@ pub struct Action {
     /// Arguments for the script, passed as they are.
     #[serde(default)]
     pub args: Vec<String>,
-    /// `--model` of the session a `skill` action starts; the stage's `model` when absent (decision 91).
+    /// `--model` of the session a `skill` action starts; the stage's `model` when absent (decision 92).
     #[serde(default)]
     pub model: Option<String>,
 }

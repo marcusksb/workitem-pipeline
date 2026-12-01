@@ -105,13 +105,12 @@ export function StageSource({ label, stage, board, workspaces, onClose }: Props)
   const [error, setError] = useState<string>();
   const [view, setView] = useState<"settings" | "runs">("settings");
   const [tab, setTab] = useState<Tab>();
-  const [loads, setLoads] = useState(0);
 
   useEffect(() => {
     setSources(undefined);
     setError(undefined);
     api.stageSource(workspace, board, stage).then(setSources, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, [workspace, board, stage, loads]);
+  }, [workspace, board, stage]);
 
   const hasScript = !!sources?.scripts.length;
   const hasProse = !!sources?.prose || !!sources?.fixers.length;
@@ -133,7 +132,7 @@ export function StageSource({ label, stage, board, workspaces, onClose }: Props)
       {error && <ErrorText>{error}</ErrorText>}
       {!sources && !error && <Muted>Loading…</Muted>}
       {sources && view === "settings" && (
-        <Settings key={`${workspace}/${loads}`} workspace={workspace} board={board} stage={stage} sources={sources} onSaved={() => setLoads((n) => n + 1)} />
+        <Settings key={workspace} workspace={workspace} board={board} stage={stage} sources={sources} onSaved={onClose} />
       )}
       {sources && view === "runs" && (
         <>
