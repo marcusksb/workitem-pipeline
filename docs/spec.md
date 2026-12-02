@@ -11,7 +11,7 @@ The workitem files are the source of truth; tmux only tells whether a session is
 
 ## Files
 
-The root is `~/.workload/` (`WORKLOAD_HOME`). It holds `config.toml` (token, port, default `agent`, `[prices."<model id prefix>"]` overrides of the bundled model prices with `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read` in USD per million tokens (95); mode 0600), `paused.json`, `watch.json`, `mcp/` and `workspaces/<name>/`. On start, when `WORKLOAD_HOME` is unset, `~/.workload` is missing and `~/.workitems-pipeline` exists, the backend renames the old folder once (96). Every folder in `workspaces/` named `[A-Za-z0-9_-]+` is a workspace (44). A workspace is personal (not in git; repo paths are absolute) and holds:
+The root is `~/.workload/` (`WORKLOAD_HOME`). It holds `config.toml` (token, port, default `agent`, `[prices."<model id prefix>"]` overrides of the bundled model prices with `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read` in USD per million tokens (95); mode 0600), `paused.json`, `watch.json`, `mcp/` and `workspaces/<name>/`. On start, when `WORKLOAD_HOME` is unset, `~/.workload` is missing and `~/.workitems-pipeline` exists, the backend renames the old folder once (97). Every folder in `workspaces/` named `[A-Za-z0-9_-]+` is a workspace (44). A workspace is personal (not in git; repo paths are absolute) and holds:
 
 - `<dir>/workitem.md`: one item per folder, flat. The folder may hold other files (shown in the Files tab) `questions.json` (61) and `runs.jsonl` (95): one JSON line per Claude item session, written at launch with `session_id`, `started` (Unix seconds), `stage`, `model`, `cwd`, and once the session is over the `usage` (tokens per model) and `ended` read from its transcript. It goes with the item.
 - `boards/<board>.json`, plus `boards/<board>/{skills/,watch/,learnings.md}`.
@@ -51,7 +51,7 @@ Flat `key: value` frontmatter, then the body (`## Description`, `## Review brief
 - `pr` (URL), and the `pr_*` facts written by `pr-status` (40).
 - `parent`, `depends_on: <dir>, ...` (items of the same workspace, any board), `answers_children` (61).
 
-Open follow-ups are unticked `- [ ]` lines under `## Follow-ups`. Agents only append there and never work on them (P11).
+Open follow-ups are unticked `- [ ]` lines under `## Follow-ups`. Agents only append there and never work on them (P11). Any item session (not a create session) also appends one when the human attached to it asks, by a line in the item session protocol, and works on one only when that human asks (96).
 
 ## workitem-move
 
