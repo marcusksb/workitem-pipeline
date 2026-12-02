@@ -41,7 +41,7 @@ import {
   IconTerminalSquare,
   IconTrash,
   IconUnlock,
-  IconChartColumn,
+  IconDollar,
 } from "./icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -256,9 +256,9 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
                 <IconTerminalSquare />
                 Terminal
               </TabsTrigger>
-              <TabsTrigger value="runs">
-                <IconChartColumn />
-                Runs
+              <TabsTrigger value="costs">
+                <IconDollar />
+                Costs
               </TabsTrigger>
             </TabsList>
             <div className="mb-1.5 flex shrink-0">
@@ -323,7 +323,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
           <TabsContent value="info" className={scroll}>
             {detail ? <Info item={live} content={detail.content} onSaved={() => void reload()} onDirtyChange={onEditingChange} /> : <Muted>Loading…</Muted>}
           </TabsContent>
-          <TabsContent value="runs" className={scroll}>
+          <TabsContent value="costs" className={scroll}>
             <Runs item={live} onUnauthorized={onUnauthorized} />
           </TabsContent>
           <TabsContent value="files" className="flex min-h-0 flex-col">

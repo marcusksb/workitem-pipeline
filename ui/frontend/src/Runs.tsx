@@ -55,7 +55,7 @@ function Row({ run }: { run: Run }) {
   );
 }
 
-/** The Runs tab: one row per agent session of the item, with tokens and estimated cost. */
+/** The Costs tab: one row per agent session of the item, with tokens and estimated cost. */
 export function Runs({ item, onUnauthorized }: { item: Item; onUnauthorized: () => void }) {
   const { data, error } = usePolling(() => api.runs(item), 3000, `${item.workspace}/${item.dir}`, onUnauthorized);
   return (

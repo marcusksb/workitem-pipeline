@@ -208,4 +208,4 @@ export const IconEye = make(
     <circle cx="12" cy="12" r="3" />
   </>,
 );
-export const IconChartColumn = make(<path d="M3 3v18h18M8 17v-6M13 17V7M18 17v-4" />);
+export const IconDollar = make(<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />);
