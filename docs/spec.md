@@ -11,9 +11,9 @@ The workitem files are the source of truth; tmux only tells whether a session is
 
 ## Files
 
-The root is `~/.workitems-pipeline/` (`WORKITEM_UI_HOME`). It holds `config.toml` (token, port, default `agent`; mode 0600), `paused.json`, `watch.json`, `mcp/` and `workspaces/<name>/`. Every folder in `workspaces/` named `[A-Za-z0-9_-]+` is a workspace (44). A workspace is personal (not in git; repo paths are absolute) and holds:
+The root is `~/.workitems-pipeline/` (`WORKITEM_UI_HOME`). It holds `config.toml` (token, port, default `agent`, `[prices."<model id prefix>"]` overrides of the bundled model prices with `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read` in USD per million tokens (95); mode 0600), `paused.json`, `watch.json`, `mcp/` and `workspaces/<name>/`. Every folder in `workspaces/` named `[A-Za-z0-9_-]+` is a workspace (44). A workspace is personal (not in git; repo paths are absolute) and holds:
 
-- `<dir>/workitem.md`: one item per folder, flat. The folder may hold other files (shown in the Files tab) and `questions.json` (61).
+- `<dir>/workitem.md`: one item per folder, flat. The folder may hold other files (shown in the Files tab) `questions.json` (61) and `runs.jsonl` (95): one JSON line per Claude item session, written at launch with `session_id`, `started` (Unix seconds), `stage`, `model`, `cwd`, and once the session is over the `usage` (tokens per model) and `ended` read from its transcript. It goes with the item.
 - `boards/<board>.json`, plus `boards/<board>/{skills/,watch/,learnings.md}`.
 - `skills/`, `watch/`: workspace-level overrides.
 - `plans/<id>.md`: planning session records.
@@ -51,7 +51,7 @@ Flat `key: value` frontmatter, then the body (`## Description`, `## Review brief
 - `pr` (URL), and the `pr_*` facts written by `pr-status` (40).
 - `parent`, `depends_on: <dir>, ...` (items of the same workspace, any board), `answers_children` (61).
 
-Open follow-ups are unticked `- [ ]` lines under `## Follow-ups`. Agents only append there and never work on them (P11). Any item session (not a create session) also appends one when the human attached to it asks, by a line in the item session protocol, and works on one only when that human asks (95).
+Open follow-ups are unticked `- [ ]` lines under `## Follow-ups`. Agents only append there and never work on them (P11). Any item session (not a create session) also appends one when the human attached to it asks, by a line in the item session protocol, and works on one only when that human asks (96).
 
 ## workitem-move
 
@@ -70,6 +70,7 @@ PR hosts: everything that touches a PR goes through `bin/workitem_pr.py` (83): t
 Agents run interactively in tmux. The session is the lock: an item has at most one, `wi-<dir>`. Names are global; each session is tagged `@workitem_workspace` when created. Kinds:
 
 - **Item sessions** (`wi-<dir>`): stage handlers, PR fixers, Start session, Discuss brief. They start in the item's worktree (`<workspace>/.worktrees/<repo>-<dir>`, decision 80) when git has one, else in the repo (in the item folder on a board without repo), with `--add-dir` for the workspace (and the repo in a worktree). Env: `WORKITEM`, `WORKITEM_FILE`, `WORKITEM_WORKSPACE`, `WORKITEM_REPO`, and `WORKITEM_WORKTREE` on a board with a repo. A launcher var a session does not set is unset in it, never inherited from the tmux server (83). A stage's `model` becomes `--model`; the `model` of the action that starts the session overrides it for that session only (93).
+  A Claude item session is started with `--session-id <uuid>`, tagged `@workitem_run <uuid>` and recorded in `runs.jsonl` (95); other agent kinds are not recorded. A run is live while its session carries its id and its pane is alive.
 - **Create sessions** (`wi-new-<id>`): run `workitem-create` in the workspace folder with every board's repo added. Shown as toasts (75); items they write carry `created_by:`. A dead one is not reaped (its pane keeps the crash output); × on its *Ended* toast kills it (`DELETE /api/sessions/{workspace}/{name}`).
 - **Board fix sessions** (`wi-new-fix-<id>`, 85): *Fix with agent* on a board's problems panel (`POST /api/workspaces/{workspace}/boards/{board}/fix`, 409 without problems). Started and shown like create sessions (`purpose: fix` in `sessions` of `/api/state`); the prompt lists the board's current problems and the agent kills its session when done.
 - **Planning sessions** (`wi-plan-<id>`): a conversation with no item, in the workspace folder. The record `plans/<id>.md` (written only through `bin/workitem-plan-note`) is the source of truth; `bin/workitem-plan-guard` refuses edits outside the workspace folder and in its `.worktrees/`. Resume continues the recorded agent session (36, 49).
@@ -101,6 +102,7 @@ One workspace in view. The sidebar has the workspace switcher, Search ⌘K, boar
 - **Card:** title, issue, `agent_status` chip (waiting on CI is the spinning CI icon instead, or nothing while the PR's own CI icon spins, 86), session icon, PR chips (from `pr_*`), follow-ups and `depends on N` badges.
 - **Detail panel:** pills, an alert box when blocked (*Start agent*, *Clear*) or at a gate (*Discuss brief*, *Approve*, reject with comment), the stage's actions that match the item (87; a `skill` one is disabled while the item has a session or is not `ok`, and opens the *Terminal* tab when it starts; the last outcome stays shown after the actions stop matching), and tabs *Brief* (view and edit, refused if the file changed), *Info*, *Follow-ups* (tick and remove the `## Follow-ups` tasks, saved like the brief; the follow-ups chip on a card or in the header opens it, 94), *Files*, *PR*, *Depends on*, *Children*, *Terminal*, *Remove*. A `! <command>` Claude prints in a terminal (here, in the plan panel and on the terminal page) is underlined and clickable: *Run in session* types it into the session, *Copy* puts it on the clipboard (92). Escape closes the panel like a click on the background, except while the terminal has focus, a dialog or menu is open or a native select has focus; in the brief editor and the Info draft it cancels that edit first, and it asks before closing while such an edit has unsaved changes (88).
 - **Side panels:** the detail and plan panels are overlays; dragging their left edge (an 8 px handle, `md` and up) resizes them between 320 px and the `<main>` width, the integer width is kept in `localStorage["workload.panel.width"]` for both, and double-clicking the handle restores the responsive default (90). The board never reflows.
+- **Costs tab:** one row per recorded Claude item session (run: started, duration and stage; tokens: one total, the input, output, cache write and cache read split on hover; estimated cost), per-model rows when a run used several models, and the item's total on top (95). Tokens come from the session's transcript under `$CLAUDE_CONFIG_DIR/projects` (else `~/.claude/projects`), subagents included, each API message counted once; cost is tokens times the price table, "no price" for an unknown model.
 - **Remove** stops the session, removes the worktree (`--force`; uncommitted changes go with it) and deletes the folder; branch and PR stay. A final column's *Clear* removes in bulk.
 - **Alerts:** a toast, beep and browser notification when an item becomes blocked (not for the item open while the page has focus); toasts also for an item done and a PR approved (43).
 - **Theme:** follows the OS until the top bar's last button switches light/dark; the choice is kept per browser (89).
@@ -114,7 +116,7 @@ The frontend polls; nothing is pushed. Routes (`lib.rs`):
 
 - `GET /api/state`: `workspaces`, `pipelines`, `items`, `sessions` and `plans` in one response, the only list read (78, 86).
 - `POST /api/workspaces`, `PUT /api/workspaces/{name}`, `/api/agent`, boards (`POST`, `PUT`, `DELETE`), stages (`PUT`, `.../source`, `.../paused`), `.../learnings`.
-- `/api/workitems/{workspace}/{dir}` with actions `approve`, `reject`, `brief`, `frontmatter`, `clear-blocked`, `kill-session`, `start`, `run`, `fix`, `session`, `discuss`, `action/{id}`, `remove`, plus `pr`, `files`, `reveal`.
+- `/api/workitems/{workspace}/{dir}` with actions `approve`, `reject`, `brief`, `frontmatter`, `clear-blocked`, `kill-session`, `start`, `run`, `fix`, `session`, `discuss`, `action/{id}`, `remove`, plus `pr`, `runs`, `files`, `reveal`.
 - `/api/workspaces/{workspace}/create`, `DELETE /api/sessions/{workspace}/{name}`, `/api/plans/{workspace}/{id}` (and `.../resume`, `POST /api/workspaces/{workspace}/plans`), `/api/mcp/{workspace}/{dir}`.
 - `/ws/terminal/{workspace}/{dir}`, `/ws/session/{workspace}/{name}`: `tmux attach` on a PTY; closing the socket keeps the session.
 

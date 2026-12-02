@@ -174,3 +174,11 @@ export type Learnings = { path: string; content: string };
 
 /** A file in a workitem folder; `path` is relative to it. */
 export type FileEntry = { path: string; size: number };
+
+/** Tokens of an agent run, per model or in total; `cost` is USD, absent for a model without a price. */
+export type RunTokens = { input: number; output: number; cache_write_5m: number; cache_write_1h: number; cache_read: number };
+export type RunModel = RunTokens & { model: string; cost: number | null };
+/** `unpriced`: a model has no price, so `cost` is a lower bound. `started` and `ended` are Unix seconds. */
+export type RunTotal = RunTokens & { cost: number; unpriced: boolean };
+export type Run = { session_id: string; started: number; ended: number | null; stage: string; live: boolean; models: RunModel[]; total: RunTotal };
+export type RunReport = { runs: Run[]; total: RunTotal };
