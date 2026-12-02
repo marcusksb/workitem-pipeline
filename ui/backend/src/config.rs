@@ -119,6 +119,9 @@ struct Config {
     /// Agent of every workspace without its own (decision 56).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<Agent>,
+    /// `[prices."<model id prefix>"]`: USD per million tokens, over the bundled table (decision 95).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    prices: std::collections::BTreeMap<String, crate::runs::Price>,
 }
 
 /// `<workspace>/workspace.toml`.
@@ -213,8 +216,8 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let config = legacy
                     .and_then(|old| read(old).ok())
-                    .map(|old| Config { agent: None, ..old })
-                    .unwrap_or_else(|| Config { token: new_token(), port: DEFAULT_PORT, agent: None });
+                    .map(|old| Config { agent: None, prices: Default::default(), ..old })
+                    .unwrap_or_else(|| Config { token: new_token(), port: DEFAULT_PORT, agent: None, prices: Default::default() });
                 save(&path, &config)?;
                 config
             }
@@ -232,6 +235,10 @@ impl Store {
     /// A file in the root, for state the backend keeps.
     pub fn sibling(&self, file: &str) -> PathBuf {
         self.root.join(file)
+    }
+
+    pub fn prices(&self) -> std::collections::BTreeMap<String, crate::runs::Price> {
+        self.config.lock().unwrap().prices.clone()
     }
 
     pub fn token(&self) -> String {
