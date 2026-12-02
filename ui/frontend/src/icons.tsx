@@ -197,6 +197,7 @@ export const IconPanelRightClose = make(
 );
 /** A mouse pointer: the sidebar opens on hover. */
 export const IconPointer = make(<path d="M4 4l7 17 2.5-7.5L21 11z" />);
+export const IconListChecks = make(<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8" />);
 export const IconPlus = make(<path d="M12 5v14M5 12h14" />);
 export const IconArrowUp = make(<path d="M12 19V5M5 12l7-7 7 7" />);
 export const IconChevronDown = make(<path d="m6 9 6 6 6-6" />);

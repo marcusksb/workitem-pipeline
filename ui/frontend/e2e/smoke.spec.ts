@@ -35,6 +35,7 @@ function seed() {
     join(ws, "T-3-approve/workitem.md"),
     "---\ntitle: Approve me\ntype: feature\nstage: ready_for_development\nboard: default\napproved: false\nagent_status: ok\nissue: T-3\n---\n\n# Approve\n",
   );
+  write(join(ws, "T-3-approve/long.md"), `# Long\n\n${Array.from({ length: 120 }, (_, i) => `Paragraph ${i}.`).join("\n\n")}\n`);
   write(
     join(ws, "boards/research.json"),
     JSON.stringify({ repo, brief_sections: [], entry: "idea", stages: [{ name: "idea", next: ["findings"] }, { name: "findings", next: [] }] }),
@@ -558,6 +559,19 @@ test("the Files tab lists the workitem folder and previews a file", async ({ pag
   await expect(frame).toContainText("scripted");
 });
 
+test("the Files tab keeps the whole list when a tall file is selected", async ({ page }) => {
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  await page.goto(`${base.split("#")[0]}#demo/T-3-approve/files`);
+  const list = page.locator(".file-list");
+  await expect(list.getByRole("button")).toHaveText([/long\.md/, /workitem\.md/]);
+  await list.getByRole("button", { name: /long\.md/ }).click();
+  await expect(page.locator(".file-preview").getByRole("heading", { name: "Long" })).toBeVisible();
+  // A list squeezed to its borders is still "visible" to Playwright, but the preview then starts over it.
+  const listBox = (await list.boundingBox())!;
+  expect((await page.locator(".file-preview").boundingBox())!.y).toBeGreaterThanOrEqual(listBox.y + listBox.height);
+});
+
 test("the Learnings button shows and edits the learnings of the board on screen", async ({ page }) => {
   await page.goto(base);
   await expect(page.locator(".board")).toContainText("Brief waiting");
@@ -611,7 +625,7 @@ test("ticking a task in the brief keeps the brief scrolled", async ({ page }) =>
   expect(await brief.evaluate((e) => e.scrollTop)).toBe(top);
 });
 
-test("open follow-ups show on the card and the detail chip jumps to them", async ({ page }) => {
+test("open follow-ups show on the card and the detail chip opens the Follow-ups tab", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto(base);
   const card = page.locator(".card", { hasText: "Merged with follow-ups" });
@@ -621,7 +635,9 @@ test("open follow-ups show on the card and the detail chip jumps to them", async
 
   await page.goto(`${base.split("#")[0]}#demo/T-6-follow-ups/info`);
   await page.locator(".detail .chip.follow-ups").click();
-  await expect(page.locator("#follow-ups")).toBeInViewport();
+  await expect(page.getByRole("tab", { name: /Follow-ups/ })).toHaveAttribute("data-state", "active");
+  await expect(page.getByText("Deploy to prod")).toBeVisible();
+  await expect(page.getByText("Tell support")).toBeVisible();
 });
 
 test("planning sessions show in the sidebar and open in the side panel", async ({ page }) => {
