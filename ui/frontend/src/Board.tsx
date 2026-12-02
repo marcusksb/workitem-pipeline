@@ -139,7 +139,7 @@ function DependencyBadge({ count, onOpen }: { count: number; onOpen: () => void 
 }
 
 /** `where`: board and stage of a child shown under its parent outside its own column. */
-function Card({ item, selected, onSelect, showWorkspace, waitsOn, onDependencies, onParent, where, depth = 0 }: { item: Item; selected: boolean; onSelect: () => void; showWorkspace: boolean; waitsOn: Item[]; onDependencies: () => void; onParent?: () => void; where?: string; depth?: number }) {
+function Card({ item, selected, onSelect, showWorkspace, waitsOn, onDependencies, onFollowUps, onParent, where, depth = 0 }: { item: Item; selected: boolean; onSelect: () => void; showWorkspace: boolean; waitsOn: Item[]; onDependencies: () => void; onFollowUps: () => void; onParent?: () => void; where?: string; depth?: number }) {
   const icon = KIND_ICONS[item.kind.trim().toLowerCase()];
   return (
     <div
@@ -180,7 +180,7 @@ function Card({ item, selected, onSelect, showWorkspace, waitsOn, onDependencies
         )}
         <LinkBadges item={item} pr={false} onParent={onParent} />
         {waitsOn.length > 0 && <DependencyBadge count={waitsOn.length} onOpen={onDependencies} />}
-        <FollowUpsChip followUps={item.follow_ups} />
+        <FollowUpsChip followUps={item.follow_ups} onClick={onFollowUps} />
         {!!item.unpushed && (
           <Badge title="Commits in the worktree that are not on any remote">{item.unpushed} unpushed</Badge>
         )}
@@ -263,6 +263,7 @@ export function Board({ items, pipelines, workspaces, board, view, selected, onS
         showWorkspace={showWorkspace}
         waitsOn={openDependencies(item, items, pipelines)}
         onDependencies={() => onSelect(item, "dependencies")}
+        onFollowUps={() => onSelect(item, "follow-ups")}
         onParent={parent ? () => onSelect(parent) : undefined}
       />
     );
