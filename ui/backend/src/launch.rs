@@ -101,7 +101,7 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
         // The prompt follows as the flag's value.
         args.push("--prompt".into());
     }
-    // A Claude item session gets the id of its run, so its transcript can be found (decision 94).
+    // A Claude item session gets the id of its run, so its transcript can be found (decision 95).
     let run = match &scope {
         Scope::Item(place) if agent.kind == AgentKind::Claude => {
             let id = crate::plans::uuid();
@@ -112,6 +112,8 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
     };
     start(state, session, workspace, &cwd, &env, &program, &args, Some(prompt)).await?;
     if let Some((folder, record)) = run {
+        // Marks which run the session holds, so the Costs tab knows the live one.
+        let _ = tmux::command(state.tmux_socket.as_deref()).args(["set-option", "-t", &format!("={session}:"), tmux::RUN_OPTION, &record.session_id]).output().await;
         if let Err(e) = crate::runs::append(&folder, &record) {
             eprintln!("workitem-ui: {}: {e}", folder.join("runs.jsonl").display());
         }

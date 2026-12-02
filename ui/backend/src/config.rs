@@ -119,7 +119,7 @@ struct Config {
     /// Agent of every workspace without its own (decision 56).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<Agent>,
-    /// `[prices."<model id prefix>"]`: USD per million tokens, over the bundled table (decision 94).
+    /// `[prices."<model id prefix>"]`: USD per million tokens, over the bundled table (decision 95).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     prices: std::collections::BTreeMap<String, crate::runs::Price>,
 }

@@ -7,6 +7,9 @@ describe("run statistics formats", () => {
     expect(formatTokens(1234)).toBe("1.2k");
     expect(formatTokens(45_678)).toBe("46k");
     expect(formatTokens(2_500_000)).toBe("2.50M");
+    expect(formatTokens(9_999)).toBe("10k");
+    expect(formatTokens(999_999)).toBe("1.00M");
+    expect(formatTokens(9_999_999)).toBe("10.0M");
   });
 
   it("shows cost in USD, a lower bound, or no price", () => {

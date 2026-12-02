@@ -1,8 +1,12 @@
 /** 1234 -> "1.2k", 2_500_000 -> "2.5M"; small counts as they are. */
 export function formatTokens(count: number): string {
   if (count < 1000) return String(count);
-  if (count < 1_000_000) return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k`;
-  return `${(count / 1_000_000).toFixed(count < 10_000_000 ? 2 : 1)}M`;
+  // Each bound is where the shorter form would round up into the next one ("10.0k", "1000k").
+  const k = count / 1000;
+  if (k < 9.95) return `${k.toFixed(1)}k`;
+  if (k < 999.5) return `${k.toFixed(0)}k`;
+  const m = count / 1_000_000;
+  return `${m.toFixed(m < 9.995 ? 2 : 1)}M`;
 }
 
 /** USD with the cents; below a cent, "<$0.01". A cost that leaves a model out is a lower bound, shown "≥". */

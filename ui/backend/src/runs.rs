@@ -1,20 +1,24 @@
-//! Agent runs of an item (decision 94): every Claude item session is one run, recorded in
+//! Agent runs of an item (decision 95): every Claude item session is one run, recorded in
 //! `<item>/runs.jsonl` at launch with the session id the launcher picked. Tokens come from the
 //! session's transcript and are frozen into the record once the session is over, so the numbers
 //! outlive Claude's transcript cleanup. Cost is tokens times a price table, computed on read.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    sync::{LazyLock, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const FILE: &str = "runs.jsonl";
+
+/// Held by every write of a `runs.jsonl`, so storing totals cannot drop a run appended meanwhile.
+static WRITE: Mutex<()> = Mutex::new(());
 
 /// USD per million tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -101,6 +105,7 @@ pub fn now() -> u64 {
 
 /// Appends a run to the item folder's record.
 pub fn append(item_dir: &Path, record: &Record) -> std::io::Result<()> {
+    let _lock = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut file = fs::OpenOptions::new().create(true).append(true).open(item_dir.join(FILE))?;
     writeln!(file, "{}", serde_json::to_string(record).expect("a record serializes"))
 }
@@ -118,33 +123,88 @@ pub fn projects_root() -> Option<PathBuf> {
     }
 }
 
+/// A session id as `launch` makes them (a UUID); anything else never reaches a path.
+fn is_session_id(id: &str) -> bool {
+    id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// A session's transcript files under `project`: `<id>.jsonl` and its subagents' files.
+fn files_in(project: &Path, session_id: &str) -> Vec<PathBuf> {
+    let mut files = vec![];
+    let main = project.join(format!("{session_id}.jsonl"));
+    if main.is_file() {
+        files.push(main);
+    }
+    for entry in fs::read_dir(project.join(session_id).join("subagents")).into_iter().flatten().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "jsonl") {
+            files.push(entry.path());
+        }
+    }
+    files
+}
+
+type Usage = (BTreeMap<String, Tokens>, Option<u64>);
+
+/// What a live session's transcripts said last time: the project folders they are in, each
+/// file's length and mtime, and the result. A poll with unchanged files reads nothing.
+struct Cached {
+    projects: Vec<PathBuf>,
+    stamps: Vec<(PathBuf, u64, Option<SystemTime>)>,
+    usage: Usage,
+}
+
+static LIVE: LazyLock<Mutex<HashMap<String, Cached>>> = LazyLock::new(Default::default);
+
+fn stamps(files: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+    files.iter().map(|f| {
+        let meta = fs::metadata(f).ok();
+        (f.clone(), meta.as_ref().map_or(0, |m| m.len()), meta.and_then(|m| m.modified().ok()))
+    }).collect()
+}
+
 /// What a session's transcripts say: tokens per model and when the last line was written.
-/// `None` when there is no transcript (yet, or any more).
-fn transcript_usage(projects: &Path, session_id: &str) -> Option<(BTreeMap<String, Tokens>, Option<u64>)> {
+/// `None` when there is no transcript (yet, or any more). A `live` session's result is cached.
+fn transcript_usage(projects: &Path, session_id: &str, live: bool) -> Option<Usage> {
+    if !is_session_id(session_id) {
+        return None;
+    }
+    let mut cache = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if !live {
+        cache.remove(session_id);
+    } else if let Some(cached) = cache.get(session_id) {
+        let files: Vec<PathBuf> = cached.projects.iter().flat_map(|p| files_in(p, session_id)).collect();
+        if stamps(&files) == cached.stamps {
+            return Some(cached.usage.clone());
+        }
+    }
+    let mut found = vec![];
     let mut files = vec![];
     for project in fs::read_dir(projects).ok()?.flatten() {
-        let main = project.path().join(format!("{session_id}.jsonl"));
-        if main.is_file() {
-            files.push(main);
-        }
-        let subagents = project.path().join(session_id).join("subagents");
-        for entry in fs::read_dir(subagents).into_iter().flatten().flatten() {
-            if entry.path().extension().is_some_and(|e| e == "jsonl") {
-                files.push(entry.path());
-            }
+        let own = files_in(&project.path(), session_id);
+        if !own.is_empty() {
+            found.push(project.path());
+            files.extend(own);
         }
     }
     if files.is_empty() {
         return None;
     }
-    // One API message spans several lines with the same id and usage: count it once.
+    let stamps = stamps(&files);
+    let usage = parse(&files);
+    if live {
+        cache.insert(session_id.to_string(), Cached { projects: found, stamps, usage: usage.clone() });
+    }
+    Some(usage)
+}
+
+fn parse(files: &[PathBuf]) -> Usage {
     let mut seen = HashSet::new();
     let mut models: BTreeMap<String, Tokens> = BTreeMap::new();
     let mut ended = None;
     for file in files {
-        let modified = fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        let modified = fs::metadata(file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs());
         ended = ended.max(modified);
-        let text = fs::read_to_string(&file).unwrap_or_default();
+        let text = fs::read_to_string(file).unwrap_or_default();
         for line in text.lines() {
             let Ok(value) = serde_json::from_str::<Value>(line) else { continue };
             let message = &value["message"];
@@ -155,7 +215,7 @@ fn transcript_usage(projects: &Path, session_id: &str) -> Option<(BTreeMap<Strin
             models.entry(model.to_string()).or_default().add(&tokens_of(&message["usage"]));
         }
     }
-    Some((models, ended))
+    (models, ended)
 }
 
 fn tokens_of(usage: &Value) -> Tokens {
@@ -215,32 +275,29 @@ pub struct Report {
     pub total: Total,
 }
 
-/// The runs of an item, newest first. `live` says whether the item's session is running: it is
-/// the newest run's. A run that is over and has no totals yet gets them from its transcript,
-/// which are then stored in its line.
-pub fn report(item_dir: &Path, live: bool, projects: Option<&Path>, prices: &BTreeMap<String, Price>) -> Report {
-    let mut records = read(item_dir);
-    let mut frozen = false;
+/// The runs of an item, newest first. `live` is the session id of the run whose session is
+/// running. A run that is over and has no totals yet gets them from its transcript (none when
+/// it has no transcript any more), which are then stored in its line.
+pub fn report(item_dir: &Path, live: Option<&str>, projects: Option<&Path>, prices: &BTreeMap<String, Price>) -> Report {
+    let mut frozen = vec![];
     let mut runs = vec![];
-    let newest = records.len().saturating_sub(1);
-    for (i, record) in records.iter_mut().enumerate() {
-        let live = live && i == newest;
-        if record.usage.is_none() {
-            if let Some((usage, ended)) = projects.and_then(|p| transcript_usage(p, &record.session_id)) {
-                if live {
-                    runs.push(run(record, true, usage, ended, prices));
-                    continue;
+    for record in read(item_dir) {
+        let live = live == Some(record.session_id.as_str());
+        let (usage, ended) = match (&record.usage, projects) {
+            (Some(usage), _) => (usage.clone(), record.ended),
+            (None, None) => Default::default(),
+            (None, Some(projects)) => {
+                let found = transcript_usage(projects, &record.session_id, live).unwrap_or_default();
+                if !live {
+                    frozen.push(Record { usage: Some(found.0.clone()), ended: found.1, ..record.clone() });
                 }
-                record.usage = Some(usage);
-                record.ended = ended;
-                frozen = true;
+                found
             }
-        }
-        let usage = record.usage.clone().unwrap_or_default();
-        runs.push(run(record, live, usage, record.ended, prices));
+        };
+        runs.push(run(&record, live, usage, ended, prices));
     }
-    if frozen {
-        write(item_dir, &records);
+    if !frozen.is_empty() {
+        store(item_dir, &frozen);
     }
     runs.reverse();
     let mut total = Total::default();
@@ -262,11 +319,17 @@ fn run(record: &Record, live: bool, usage: BTreeMap<String, Tokens>, ended: Opti
     Run { session_id: record.session_id.clone(), started: record.started, ended: if live { None } else { ended }, stage: record.stage.clone(), live, models, total }
 }
 
-/// Rewrites the record atomically (temp file, then rename).
-fn write(item_dir: &Path, records: &[Record]) {
+/// Stores the totals of `frozen` runs in their lines: rereads the file under the write lock,
+/// so a run appended since the caller's read stays, then rewrites it atomically.
+fn store(item_dir: &Path, frozen: &[Record]) {
+    let _lock = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let records: Vec<Record> = read(item_dir).into_iter().map(|r| match frozen.iter().find(|f| f.session_id == r.session_id) {
+        Some(f) if r.usage.is_none() => f.clone(),
+        _ => r,
+    }).collect();
     let text: String = records.iter().map(|r| serde_json::to_string(r).expect("a record serializes") + "\n").collect();
-    let temp = item_dir.join(format!("{FILE}.tmp"));
-    if fs::write(&temp, text).is_ok() && fs::rename(&temp, item_dir.join(FILE)).is_err() {
+    let temp = item_dir.join(format!("{FILE}.{}.tmp", std::process::id()));
+    if fs::write(&temp, text).is_err() || fs::rename(&temp, item_dir.join(FILE)).is_err() {
         let _ = fs::remove_file(&temp);
     }
 }
@@ -274,6 +337,9 @@ fn write(item_dir: &Path, records: &[Record]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const S1: &str = "11111111-1111-4111-8111-111111111111";
+    const S2: &str = "22222222-2222-4222-8222-222222222222";
 
     fn assistant(id: &str, model: &str, usage: &str) -> String {
         format!(r#"{{"type":"assistant","message":{{"id":"{id}","model":"{model}","usage":{usage}}}}}"#)
@@ -288,10 +354,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let projects = dir.path().join("projects");
         fs::create_dir_all(projects.join("p")).unwrap();
-        fs::write(projects.join("p/s1.jsonl"), lines.join("\n")).unwrap();
+        fs::write(projects.join(format!("p/{S1}.jsonl")), lines.join("\n")).unwrap();
         let item = dir.path().join("item");
         fs::create_dir_all(&item).unwrap();
-        append(&item, &record("s1")).unwrap();
+        append(&item, &record(S1)).unwrap();
         (dir, projects, item)
     }
 
@@ -299,7 +365,7 @@ mod tests {
     fn a_message_spread_over_lines_counts_once_and_cache_writes_are_split() {
         let usage = r#"{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200},"cache_read_input_tokens":1000}"#;
         let (_dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", usage), assistant("m1", "claude-opus-5-5", usage)]);
-        let report = report(&item, false, Some(&projects), &BTreeMap::new());
+        let report = report(&item, None, Some(&projects), &BTreeMap::new());
         let tokens = report.runs[0].total.tokens;
         assert_eq!(tokens, Tokens { input: 10, output: 20, cache_write_5m: 100, cache_write_1h: 200, cache_read: 1000 });
         // 10*4 + 20*20 + 100*5 + 200*8 + 1000*0.2 per million.
@@ -311,9 +377,9 @@ mod tests {
     fn subagent_transcripts_belong_to_the_run() {
         let usage = r#"{"input_tokens":1,"output_tokens":2}"#;
         let (dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", usage)]);
-        fs::create_dir_all(projects.join("p/s1/subagents")).unwrap();
-        fs::write(projects.join("p/s1/subagents/agent-a.jsonl"), assistant("m2", "claude-haiku-5-5", usage)).unwrap();
-        let report = report(&item, false, Some(&projects), &BTreeMap::new());
+        fs::create_dir_all(projects.join(format!("p/{S1}/subagents"))).unwrap();
+        fs::write(projects.join(format!("p/{S1}/subagents/agent-a.jsonl")), assistant("m2", "claude-haiku-5-5", usage)).unwrap();
+        let report = report(&item, None, Some(&projects), &BTreeMap::new());
         assert_eq!(report.runs[0].models.len(), 2);
         assert_eq!(report.total.tokens.input, 2);
         drop(dir);
@@ -322,7 +388,7 @@ mod tests {
     #[test]
     fn an_unknown_model_has_tokens_and_no_cost() {
         let (_dir, projects, item) = fixture(&[assistant("m1", "gpt-x", r#"{"input_tokens":5,"output_tokens":5}"#)]);
-        let report = report(&item, false, Some(&projects), &BTreeMap::new());
+        let report = report(&item, None, Some(&projects), &BTreeMap::new());
         assert_eq!(report.runs[0].models[0].cost, None);
         assert!(report.total.unpriced);
         assert_eq!(report.total.tokens.output, 5);
@@ -342,28 +408,75 @@ mod tests {
     #[test]
     fn a_finished_run_is_frozen_once_and_then_read_without_its_transcript() {
         let (_dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", r#"{"input_tokens":7,"output_tokens":3}"#)]);
-        assert!(report(&item, false, Some(&projects), &BTreeMap::new()).runs[0].ended.is_some());
+        assert!(report(&item, None, Some(&projects), &BTreeMap::new()).runs[0].ended.is_some());
         assert!(fs::read_to_string(item.join(FILE)).unwrap().contains("\"usage\""));
         fs::remove_dir_all(&projects).unwrap();
-        let again = report(&item, false, Some(&projects), &BTreeMap::new());
+        let again = report(&item, None, Some(&projects), &BTreeMap::new());
         assert_eq!(again.runs[0].total.tokens.input, 7);
     }
 
     #[test]
     fn a_live_run_is_computed_fresh_and_not_frozen() {
         let (_dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", r#"{"input_tokens":7}"#)]);
-        let report = report(&item, true, Some(&projects), &BTreeMap::new());
+        let report = report(&item, Some(S1), Some(&projects), &BTreeMap::new());
         assert!(report.runs[0].live);
         assert_eq!(report.runs[0].ended, None);
         assert!(!fs::read_to_string(item.join(FILE)).unwrap().contains("\"usage\""));
     }
 
     #[test]
-    fn a_run_without_a_transcript_yet_stays_open() {
+    fn a_live_run_without_a_transcript_yet_stays_open() {
         let dir = tempfile::tempdir().unwrap();
-        append(dir.path(), &record("s1")).unwrap();
-        let report = report(dir.path(), false, Some(&dir.path().join("none")), &BTreeMap::new());
-        assert_eq!(report.runs.len(), 1);
+        append(dir.path(), &record(S1)).unwrap();
+        let report = report(dir.path(), Some(S1), Some(&dir.path().join("none")), &BTreeMap::new());
+        assert!(report.runs[0].live);
         assert!(!fs::read_to_string(dir.path().join(FILE)).unwrap().contains("\"usage\""));
+    }
+
+    #[test]
+    fn an_over_run_without_a_transcript_is_closed_with_no_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        append(dir.path(), &record(S1)).unwrap();
+        let report = report(dir.path(), None, Some(&dir.path().join("none")), &BTreeMap::new());
+        assert!(report.runs[0].models.is_empty());
+        assert!(fs::read_to_string(dir.path().join(FILE)).unwrap().contains("\"usage\":{}"));
+    }
+
+    #[test]
+    fn only_the_run_whose_id_the_session_carries_is_live() {
+        let (_dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", r#"{"input_tokens":7}"#)]);
+        append(&item, &record(S2)).unwrap();
+        let report = report(&item, Some(S1), Some(&projects), &BTreeMap::new());
+        assert_eq!(report.runs.iter().map(|r| (r.session_id.as_str(), r.live)).collect::<Vec<_>>(), [(S2, false), (S1, true)]);
+    }
+
+    #[test]
+    fn storing_totals_keeps_a_run_appended_after_the_read() {
+        let dir = tempfile::tempdir().unwrap();
+        append(dir.path(), &record(S1)).unwrap();
+        let frozen = Record { usage: Some(BTreeMap::new()), ..read(dir.path()).remove(0) };
+        append(dir.path(), &record(S2)).unwrap();
+        store(dir.path(), &[frozen]);
+        let records = read(dir.path());
+        assert_eq!(records.len(), 2);
+        assert!(records[0].usage.is_some() && records[1].usage.is_none());
+    }
+
+    #[test]
+    fn a_session_id_that_is_not_a_uuid_reaches_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("projects/p")).unwrap();
+        fs::write(dir.path().join("secret.jsonl"), assistant("m1", "claude-opus-5-5", r#"{"input_tokens":7}"#)).unwrap();
+        assert!(transcript_usage(&dir.path().join("projects"), "../../secret", false).is_none());
+    }
+
+    #[test]
+    fn a_live_transcript_is_reread_when_it_grows() {
+        let (_dir, projects, _item) = fixture(&[assistant("m1", "claude-opus-5-5", r#"{"input_tokens":7}"#)]);
+        assert_eq!(transcript_usage(&projects, S1, true).unwrap().0["claude-opus-5-5"].input, 7);
+        let path = projects.join(format!("p/{S1}.jsonl"));
+        let grown = fs::read_to_string(&path).unwrap() + "\n" + &assistant("m2", "claude-opus-5-5", r#"{"input_tokens":3}"#);
+        fs::write(&path, grown).unwrap();
+        assert_eq!(transcript_usage(&projects, S1, true).unwrap().0["claude-opus-5-5"].input, 10);
     }
 }

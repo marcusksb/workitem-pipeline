@@ -35,7 +35,7 @@ function Row({ run }: { run: Run }) {
           </span>
           {run.live && <Badge variant="wait" className="ml-2">running</Badge>}
         </td>
-        {used ? <TokenCell t={run.total} /> : <td className={cell + " text-muted-foreground"}>no usage yet</td>}
+        {used ? <TokenCell t={run.total} /> : <td className={cell + " text-muted-foreground"}>{run.live ? "no usage yet" : "no usage"}</td>}
         <td className={cell}>{used && formatCost(run.total.cost, run.total.unpriced)}</td>
       </tr>
       {run.models.map((m) => (
