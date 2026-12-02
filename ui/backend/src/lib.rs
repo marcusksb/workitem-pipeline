@@ -13,6 +13,7 @@ pub mod pipeline;
 pub mod questions;
 pub mod plans;
 pub mod review;
+pub mod runs;
 pub mod static_files;
 pub mod terminal;
 pub mod tmux;
@@ -107,6 +108,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/workspaces/{workspace}/boards/{board}/learnings", get(api::learnings).put(api::save_learnings))
         .route("/api/workitems/{workspace}/{dir}", get(api::item))
         .route("/api/workitems/{workspace}/{dir}/pr", get(api::pr_conversation))
+        .route("/api/workitems/{workspace}/{dir}/runs", get(api::runs))
         .route("/api/workitems/{workspace}/{dir}/files", get(files::list_files))
         .route("/api/workitems/{workspace}/{dir}/files/{*path}", get(files::file))
         .route("/api/workitems/{workspace}/{dir}/reveal", post(files::reveal))

@@ -408,6 +408,25 @@ pub struct Detail {
     content: String,
 }
 
+/// The item's agent runs with their tokens and cost (decision 95).
+pub async fn runs(
+    State(state): State<Shared>,
+    Path((workspace, dir)): Path<(String, String)>,
+) -> Result<Json<crate::runs::Report>, ApiError> {
+    let workspace = state.store.workspace(&workspace).ok_or(ApiError::not_found("workspace"))?;
+    let file = workitem::path(&workspace, &dir).ok_or(ApiError::not_found("workitem"))?;
+    let folder = file.parent().expect("workitem.md has a folder");
+    let socket = state.tmux_socket.as_deref();
+    let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
+    // A session kept after its agent exited, or one of another agent, runs no recorded run.
+    let live = tmux::session_for(&sessions, &workspace, &dir).filter(|s| !dead.contains(&s.name) && !s.run.is_empty()).map(|s| s.run.clone());
+    let (folder, prices) = (folder.to_path_buf(), state.store.prices());
+    let report = tokio::task::spawn_blocking(move || crate::runs::report(&folder, live.as_deref(), crate::runs::projects_root().as_deref(), &prices))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(report))
+}
+
 pub async fn item(
     State(state): State<Shared>,
     Path((workspace, dir)): Path<(String, String)>,
