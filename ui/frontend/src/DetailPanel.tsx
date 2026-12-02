@@ -230,10 +230,6 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
                 Follow-ups
                 {live.follow_ups.length > 0 && <Badge variant="wait">{live.follow_ups.length}</Badge>}
               </TabsTrigger>
-              <TabsTrigger value="runs">
-                <IconChartColumn />
-                Runs
-              </TabsTrigger>
               <TabsTrigger value="files">
                 <IconFolder />
                 Files
@@ -259,6 +255,10 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
               <TabsTrigger value="terminal">
                 <IconTerminalSquare />
                 Terminal
+              </TabsTrigger>
+              <TabsTrigger value="runs">
+                <IconChartColumn />
+                Runs
               </TabsTrigger>
             </TabsList>
             <div className="mb-1.5 flex shrink-0">
