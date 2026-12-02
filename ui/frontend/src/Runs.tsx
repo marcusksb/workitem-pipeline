@@ -6,7 +6,7 @@ import { ErrorText, Muted } from "./parts";
 import { Badge } from "@/components/ui/badge";
 
 const cell = "px-2 py-1 text-right tabular-nums";
-const head = "px-2 py-1 text-right font-medium text-muted-foreground";
+const head = "px-2 py-1 font-medium text-muted-foreground";
 
 /** The token total of a run or model, with the split behind it as a hover title. */
 function TokenCell({ t }: { t: RunTokens }) {
@@ -20,7 +20,7 @@ function TokenCell({ t }: { t: RunTokens }) {
 }
 
 function Row({ run }: { run: Run }) {
-  const when = new Date(run.started * 1000).toLocaleString();
+  const when = new Date(run.started * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
   const took = run.ended && run.ended > run.started ? formatDuration(run.ended - run.started) : undefined;
   const used = run.models.length > 0;
   return (
@@ -29,7 +29,9 @@ function Row({ run }: { run: Run }) {
         <td className="px-2 py-1 text-left">
           {when}
           <span className="text-muted-foreground">
-            {took && <> · {took}</>} · {run.stage}
+            {" · "}
+            {run.stage}
+            {took && ` (${took})`}
           </span>
           {run.live && <Badge variant="wait" className="ml-2">running</Badge>}
         </td>
@@ -70,8 +72,8 @@ export function Runs({ item, onUnauthorized }: { item: Item; onUnauthorized: () 
             <thead>
               <tr>
                 <th className={head + " text-left"}>Run</th>
-                <th className={head}>Tokens</th>
-                <th className={head}>Cost</th>
+                <th className={head + " text-right"}>Tokens</th>
+                <th className={head + " text-right"}>Cost</th>
               </tr>
             </thead>
             <tbody>
