@@ -464,7 +464,10 @@ If the frontmatter has a parent: line, ask with the ask_parent tool of the worki
 first: it blocks the item for you and returns the answer. If it refuses, ask here.\n\
 Permission prompts stay here.\n\
 Before you idle on something that needs no human (CI, a deploy), set\n\
-agent_status: waiting: <what>. When it is done, set agent_status: working and continue.\n";
+agent_status: waiting: <what>. When it is done, set agent_status: working and continue.\n\
+When the human asks you to add a follow-up, append it as `- [ ] <text>` under `## Follow-ups`, the last\n\
+section of workitem.md (create the section if it is missing). This is allowed even where a rule above limits\n\
+changes to the workitem. Only append (skip one already listed) and never work on follow-ups.\n";
 
 fn protocol(session: &str) -> String {
     PROTOCOL.replace("{session}", session)
@@ -782,6 +785,7 @@ mod tests {
         for prompt in fixer_prompts(&place, repo).into_iter().chain([session_prompt(&place), brief_prompt(&place)]) {
             assert!(prompt.contains(want), "missing workitem path in: {prompt}");
             assert!(prompt.contains("/r/proj"), "missing repo in: {prompt}");
+            assert!(prompt.contains("## Follow-ups"), "missing follow-up rule in: {prompt}");
         }
     }
 

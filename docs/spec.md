@@ -51,7 +51,7 @@ Flat `key: value` frontmatter, then the body (`## Description`, `## Review brief
 - `pr` (URL), and the `pr_*` facts written by `pr-status` (40).
 - `parent`, `depends_on: <dir>, ...` (items of the same workspace, any board), `answers_children` (61).
 
-Open follow-ups are unticked `- [ ]` lines under `## Follow-ups`. Agents only append there and never work on them (P11).
+Open follow-ups are unticked `- [ ]` lines under `## Follow-ups`. Agents only append there and never work on them (P11). Any item session also appends one when the human asks, by a line in the shared session protocol (95).
 
 ## workitem-move
 
