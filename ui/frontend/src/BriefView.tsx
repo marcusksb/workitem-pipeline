@@ -37,7 +37,6 @@ export function BriefView({ item, body, onSaved }: Props) {
   const components = useMemo<Components>(
     () => ({
       ...markdownLinks,
-      h2: ({ node, ...props }) => <h2 {...props} id={props.children === "Follow-ups" ? "follow-ups" : undefined} />,
       li: ({ node, ...props }) => <li {...props} data-offset={node?.position?.start.offset} />,
       input: ({ node, ...props }) =>
         props.type === "checkbox" ? (

@@ -625,7 +625,7 @@ test("ticking a task in the brief keeps the brief scrolled", async ({ page }) =>
   expect(await brief.evaluate((e) => e.scrollTop)).toBe(top);
 });
 
-test("open follow-ups show on the card and the detail chip jumps to them", async ({ page }) => {
+test("open follow-ups show on the card and the detail chip opens the Follow-ups tab", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto(base);
   const card = page.locator(".card", { hasText: "Merged with follow-ups" });
@@ -635,7 +635,9 @@ test("open follow-ups show on the card and the detail chip jumps to them", async
 
   await page.goto(`${base.split("#")[0]}#demo/T-6-follow-ups/info`);
   await page.locator(".detail .chip.follow-ups").click();
-  await expect(page.locator("#follow-ups")).toBeInViewport();
+  await expect(page.getByRole("tab", { name: /Follow-ups/ })).toHaveAttribute("data-state", "active");
+  await expect(page.getByText("Deploy to prod")).toBeVisible();
+  await expect(page.getByText("Tell support")).toBeVisible();
 });
 
 test("planning sessions show in the sidebar and open in the side panel", async ({ page }) => {
