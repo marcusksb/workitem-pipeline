@@ -1,4 +1,4 @@
-import { Agent, AgentSession, AgentSettings, BoardSettings, Detail, FileEntry, Item, Learnings, Plan, PlanDetail, PrConversation, Workspace, WorkspaceChange, StageSettings, StageSource, UiState } from "./types";
+import { Agent, AgentSession, AgentSettings, BoardSettings, Detail, FileEntry, Item, Learnings, Plan, PlanDetail, PrConversation, RunReport, Workspace, WorkspaceChange, StageSettings, StageSource, UiState } from "./types";
 
 type Launched = { session: string };
 
@@ -50,6 +50,7 @@ export const api = {
     request<void>("PUT", `/api/workspaces/${segment(workspace)}/boards/${segment(board)}/learnings`, { base, content }),
   detail: (workspace: string, dir: string) =>
     request<Detail>("GET", `/api/workitems/${segment(workspace)}/${segment(dir)}`),
+  runs: (item: Item) => request<RunReport>("GET", `${itemUrl(item)}/runs`),
   files: (item: Item) => request<FileEntry[]>("GET", `${itemUrl(item)}/files`),
   reveal: (item: Item, path: string) => request<void>("POST", `${itemUrl(item)}/reveal`, { path }),
   prConversation: (item: Item) => request<PrConversation>("GET", `${itemUrl(item)}/pr`),

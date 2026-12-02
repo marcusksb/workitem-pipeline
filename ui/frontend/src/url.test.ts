@@ -9,6 +9,7 @@ describe("readRoute", () => {
       tab: "terminal",
     });
     expect(readRoute("#app/x-1/follow-ups")).toEqual({ item: { workspace: "app", dir: "x-1" }, tab: "follow-ups" });
+    expect(readRoute("#app/x-1/runs")).toEqual({ item: { workspace: "app", dir: "x-1" }, tab: "runs" });
     expect(readRoute("#app/x-1/children")).toEqual({ item: { workspace: "app", dir: "x-1" }, tab: "children" });
     expect(readRoute("#my%20proj/a%2Fb/files")).toEqual({
       item: { workspace: "my proj", dir: "a/b" },

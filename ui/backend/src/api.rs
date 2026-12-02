@@ -408,6 +408,18 @@ pub struct Detail {
     content: String,
 }
 
+/// The item's agent runs with their tokens and cost (decision 94).
+pub async fn runs(
+    State(state): State<Shared>,
+    Path((workspace, dir)): Path<(String, String)>,
+) -> Result<Json<crate::runs::Report>, ApiError> {
+    let workspace = state.store.workspace(&workspace).ok_or(ApiError::not_found("workspace"))?;
+    let file = workitem::path(&workspace, &dir).ok_or(ApiError::not_found("workitem"))?;
+    let folder = file.parent().expect("workitem.md has a folder");
+    let live = tmux::session_for(&tmux::sessions(state.tmux_socket.as_deref()).await, &workspace, &dir).is_some();
+    Ok(Json(crate::runs::report(folder, live, crate::runs::projects_root().as_deref(), &state.store.prices())))
+}
+
 pub async fn item(
     State(state): State<Shared>,
     Path((workspace, dir)): Path<(String, String)>,

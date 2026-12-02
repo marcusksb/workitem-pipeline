@@ -101,7 +101,27 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
         // The prompt follows as the flag's value.
         args.push("--prompt".into());
     }
-    start(state, session, workspace, &cwd, &env, &program, &args, Some(prompt)).await
+    // A Claude item session gets the id of its run, so its transcript can be found (decision 94).
+    let run = match &scope {
+        Scope::Item(place) if agent.kind == AgentKind::Claude => {
+            let id = crate::plans::uuid();
+            args.extend(["--session-id".into(), id.clone().into()]);
+            Some((place.workspace.join(place.dir), crate::runs::Record { session_id: id, started: crate::runs::now(), stage: item_stage(workspace, place), model: model.clone(), cwd: cwd.display().to_string(), usage: None, ended: None }))
+        }
+        _ => None,
+    };
+    start(state, session, workspace, &cwd, &env, &program, &args, Some(prompt)).await?;
+    if let Some((folder, record)) = run {
+        if let Err(e) = crate::runs::append(&folder, &record) {
+            eprintln!("workitem-ui: {}: {e}", folder.join("runs.jsonl").display());
+        }
+    }
+    Ok(())
+}
+
+/// The stage the item is in as its session starts.
+fn item_stage(workspace: &Workspace, place: &Place) -> String {
+    workitem::read(workspace, place.dir).map(|(item, _)| item.stage).unwrap_or_default()
 }
 
 /// What a session gets besides the prompt, in each kind's own flags (decision 56).

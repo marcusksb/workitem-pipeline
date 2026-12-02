@@ -625,6 +625,14 @@ test("ticking a task in the brief keeps the brief scrolled", async ({ page }) =>
   expect(await brief.evaluate((e) => e.scrollTop)).toBe(top);
 });
 
+test("the Runs tab opens on an item and says when nothing was recorded", async ({ page }) => {
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Merged with follow-ups");
+  await page.goto(`${base.split("#")[0]}#demo/T-6-follow-ups/runs`);
+  await expect(page.getByRole("tab", { name: /Runs/ })).toHaveAttribute("data-state", "active");
+  await expect(page.getByText(/No recorded runs/)).toBeVisible();
+});
+
 test("open follow-ups show on the card and the detail chip opens the Follow-ups tab", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto(base);

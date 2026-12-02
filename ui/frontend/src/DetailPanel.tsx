@@ -13,6 +13,7 @@ import { PrConversation } from "./PrConversation";
 import { PrStatus } from "./PrStatus";
 import { StageActions } from "./StageActions";
 import { Files } from "./Files";
+import { Runs } from "./Runs";
 import { FollowUps } from "./FollowUps";
 import { FollowUpsChip } from "./FollowUpsChip";
 import { Info } from "./Info";
@@ -40,6 +41,7 @@ import {
   IconTerminalSquare,
   IconTrash,
   IconUnlock,
+  IconChartColumn,
 } from "./icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -228,6 +230,10 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
                 Follow-ups
                 {live.follow_ups.length > 0 && <Badge variant="wait">{live.follow_ups.length}</Badge>}
               </TabsTrigger>
+              <TabsTrigger value="runs">
+                <IconChartColumn />
+                Runs
+              </TabsTrigger>
               <TabsTrigger value="files">
                 <IconFolder />
                 Files
@@ -316,6 +322,9 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
           </TabsContent>
           <TabsContent value="info" className={scroll}>
             {detail ? <Info item={live} content={detail.content} onSaved={() => void reload()} onDirtyChange={onEditingChange} /> : <Muted>Loading…</Muted>}
+          </TabsContent>
+          <TabsContent value="runs" className={scroll}>
+            <Runs item={live} onUnauthorized={onUnauthorized} />
           </TabsContent>
           <TabsContent value="files" className="flex min-h-0 flex-col">
             <Files item={live} onUnauthorized={onUnauthorized} />
