@@ -31,18 +31,6 @@ export function parseFollowUps(body: string): FollowUp[] {
   return found;
 }
 
-/** Appends `- [ ] text` after the last non-blank line of the section, creating the section at the end of the body if it is missing. */
-export function addFollowUp(body: string, text: string): string {
-  const line = `- [ ] ${text}`;
-  const range = section(body);
-  if (!range) return `${body.trimEnd()}\n\n${HEADING}\n\n${line}\n`;
-  const before = body.slice(0, range.end).trimEnd();
-  const gap = before.endsWith(HEADING) ? "\n\n" : "\n";
-  const rest = body.slice(range.end);
-  // Keep the blank line before a following heading.
-  return `${before}${gap}${line}\n${rest === "" ? "" : `\n${rest}`}`;
-}
-
 /** Line bounds of the follow-up whose bullet is at `offset`, or undefined if none starts there. */
 function lineOf(body: string, offset: number): { start: number; end: number; match: RegExpExecArray } | undefined {
   if (!parseFollowUps(body).some((f) => f.offset === offset)) return undefined;
@@ -51,14 +39,6 @@ function lineOf(body: string, offset: number): { start: number; end: number; mat
   const end = newline === -1 ? body.length : newline;
   const match = TASK.exec(body.slice(start, end));
   return match ? { start, end, match } : undefined;
-}
-
-/** Replaces the text of the follow-up at `offset`, keeping its indent, bullet and checkbox. */
-export function editFollowUp(body: string, offset: number, text: string): string | undefined {
-  const line = lineOf(body, offset);
-  if (!line) return undefined;
-  const [, indent, bullet, box] = line.match;
-  return `${body.slice(0, line.start)}${indent}${bullet} [${box}] ${text}${body.slice(line.end)}`;
 }
 
 /** Deletes the follow-up line at `offset`; lines nested under it stay. */

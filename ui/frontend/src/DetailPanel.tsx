@@ -312,7 +312,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
             )}
           </TabsContent>
           <TabsContent value="follow-ups" className={scroll}>
-            {detail ? <FollowUps item={live} content={detail.content} onSaved={() => void reload()} onDirtyChange={onEditingChange} /> : <Muted>Loading…</Muted>}
+            {detail ? <FollowUps item={live} content={detail.content} onSaved={() => void reload()} /> : <Muted>Loading…</Muted>}
           </TabsContent>
           <TabsContent value="info" className={scroll}>
             {detail ? <Info item={live} content={detail.content} onSaved={() => void reload()} onDirtyChange={onEditingChange} /> : <Muted>Loading…</Muted>}
