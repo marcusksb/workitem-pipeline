@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -229,7 +230,8 @@ def holding(path, board, stage):
     return count
 
 def enter(path, text, fields, board, stage, extra=None):
-    """Checks `require` for `stage`, then writes the stage, `ok`, `on_enter` and any `extra` fields."""
+    """Checks `require` for `stage`, then writes the stage, when it entered it, `ok`, `on_enter` and
+    any `extra` fields."""
     stages = board["stages"]
     limit = stages[stage].get("limit")
     if limit is not None and fields.get("stage") != stage:
@@ -240,8 +242,10 @@ def enter(path, text, fields, board, stage, extra=None):
         unmet = requirement_problem(key, wanted, fields, text, board["brief_sections"], path)
         if unmet:
             fail(f"'{stage}' requires {unmet}")
-    # A new stage starts its handler's attempts over (see watch/run-items).
-    set_fields(path, {"stage": stage, "agent_status": "ok", "handler_attempts": None,
+    # A new stage starts its handler's attempts over (see watch/run-items); `stage_entered_at` is
+    # what `age-out --in-stage` measures from (decision 94).
+    entered = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    set_fields(path, {"stage": stage, "stage_entered_at": entered, "agent_status": "ok", "handler_attempts": None,
                       **stages[stage].get("on_enter", {}), **(extra or {})})
     if stages[stage].get("issue_state"):
         move_issue(path, stages[stage]["issue_state"])

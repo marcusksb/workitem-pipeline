@@ -1,52 +1,117 @@
 #!/usr/bin/env python3
-"""Column watcher: act on items that have been around longer than --older-than.
+"""Column watcher: act on items that have been around too long.
 
   age-out --older-than 30d --delete
   age-out --older-than 3d --to analyze
+  age-out --in-stage 7d --merged --delete
 
 Runs with the context the backend sets (WORKITEM_REPO, WORKITEM_DIR_ROOT, WORKITEM_MOVE) and the
-items of the column as a JSON array on stdin. Age is the item's `created` date. An item with an
-open PR (`pr:` set) is never deleted.
+items of the column as a JSON array on stdin.
+
+--older-than measures age from the item's `created` date; --in-stage from `stage_entered_at`,
+which workitem-move writes on every move. An item without that stamp gets it now, so it goes one
+full period later, not at once (decision 94).
+
+--merged acts only on items whose PR is merged (`pr_state: merged`) or that have no PR.
+
+--delete removes an item as the UI's Remove does, through the running backend: its session, its
+worktree, then its folder; branch and PR stay. It spares items with open follow-ups or with an
+`agent_status` other than `ok`. With --older-than and without --merged, an item with a PR (`pr:`
+set) is never deleted.
 """
-import json, os, shutil, subprocess, sys
+import json, os, subprocess, sys
 from datetime import datetime, timedelta, timezone
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.environ["WORKITEM_MOVE"]) if "WORKITEM_MOVE" in os.environ
+                else os.path.join(os.path.dirname(os.path.realpath(__file__)), "../bin"))
+from workitem_api import item_path, request  # noqa: E402
+from workitem_fields import read_fields, set_fields  # noqa: E402
+
+USAGE = "usage: age-out (--older-than <30d> | --in-stage <7d>) [--merged] (--delete | --to <stage>)"
+
 
 def interval(text):
     units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    if len(text) < 2 or text[-1] not in units or not text[:-1].isdigit():
+        sys.exit(f"bad interval {text!r} (like 30d, 12h)")
     return timedelta(seconds=int(text[:-1]) * units[text[-1]])
 
+
+def timestamp(text):
+    """`text` as an aware datetime (UTC when it names no zone), or None."""
+    try:
+        when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def stamp(now):
+    return now.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def remove(dir):
+    status, text = request("POST", item_path(dir, "remove"))
+    if status >= 300:
+        print(f"{dir}: not deleted: {text}", file=sys.stderr)
+        return
+    left = json.loads(text or "{}").get("worktree_left")
+    print(f"deleted {dir}" + (f" (worktree left: {left})" if left else ""))
+
+
 def main(argv):
-    older, to, delete = None, None, False
+    older, in_stage, to, delete, merged = None, None, None, False, False
     while argv:
         flag = argv.pop(0)
+        if flag in ("--older-than", "--in-stage", "--to") and not argv:
+            sys.exit(USAGE)
         if flag == "--older-than":
             older = interval(argv.pop(0))
+        elif flag == "--in-stage":
+            in_stage = interval(argv.pop(0))
         elif flag == "--to":
             to = argv.pop(0)
         elif flag == "--delete":
             delete = True
+        elif flag == "--merged":
+            merged = True
         else:
             sys.exit(f"unknown option {flag}")
-    if older is None or delete == (to is not None):
-        sys.exit("usage: age-out --older-than <30d> (--delete | --to <stage>)")
+    if (older is None) == (in_stage is None) or delete == (to is not None):
+        sys.exit(USAGE)
     root = os.environ["WORKITEM_DIR_ROOT"]
-    cutoff = datetime.now(timezone.utc) - older
+    now = datetime.now(timezone.utc)
     for item in json.load(sys.stdin):
-        try:
-            created = datetime.fromisoformat(item["created"].replace("Z", "+00:00"))
-        except ValueError:
-            continue  # no usable date: leave it alone
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=timezone.utc)
-        if created > cutoff:
+        dir = item["dir"]
+        path = os.path.join(root, dir, "workitem.md")
+        if not os.path.isfile(path):
             continue
-        folder = os.path.join(root, item["dir"])
-        if to:
-            subprocess.run([sys.executable, os.environ["WORKITEM_MOVE"], os.path.join(folder, "workitem.md"), to])
-        elif item["pr"].startswith("http"):
-            print(f"keeping {item['dir']}: it has a PR")
+        fields = read_fields(path)
+        if in_stage is not None:
+            entered = timestamp(fields.get("stage_entered_at", ""))
+            if entered is None:
+                set_fields(path, {"stage_entered_at": stamp(now)})
+                continue
+            if entered > now - in_stage:
+                continue
         else:
-            shutil.rmtree(folder)
-            print(f"deleted {item['dir']}")
+            created = timestamp(item.get("created", ""))
+            if created is None or created > now - older:
+                continue  # no usable date: leave it alone
+        has_pr = item.get("pr", "").startswith("http")
+        if merged and has_pr and fields.get("pr_state") != "merged":
+            continue
+        if to:
+            subprocess.run([sys.executable, os.environ["WORKITEM_MOVE"], path, to])
+        elif has_pr and not merged and older is not None:
+            print(f"keeping {dir}: it has a PR")
+        elif item.get("follow_ups"):
+            print(f"keeping {dir}: it has open follow-ups")
+        elif item.get("agent_status", "ok") != "ok":
+            print(f"keeping {dir}: agent_status is {item['agent_status']}")
+        else:
+            remove(dir)
+
 
 main(sys.argv[1:])

@@ -56,6 +56,7 @@
       "name": "done",
       "handler": null,
       "auto": false,
+      "watch": { "every": "1h", "command": "age-out", "args": ["--in-stage", "7d", "--merged", "--delete"] },
       "next": []
     }
   ]
