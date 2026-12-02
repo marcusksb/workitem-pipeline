@@ -219,14 +219,14 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
                 <IconFileText />
                 Brief
               </TabsTrigger>
+              <TabsTrigger value="info">
+                <IconInfo />
+                Info
+              </TabsTrigger>
               <TabsTrigger value="follow-ups">
                 <IconListChecks />
                 Follow-ups
                 {live.follow_ups.length > 0 && <Badge variant="wait">{live.follow_ups.length}</Badge>}
-              </TabsTrigger>
-              <TabsTrigger value="info">
-                <IconInfo />
-                Info
               </TabsTrigger>
               <TabsTrigger value="files">
                 <IconFolder />
