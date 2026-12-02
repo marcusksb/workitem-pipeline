@@ -19,7 +19,7 @@ use common::{eventually, Tmux};
 const STUB: &str = r#"#!/bin/bash
 repo="$WORKITEM_REPO"
 file="$WORKITEM_FILE"
-{ echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
+{ echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
 [ -n "$WORKITEM" ] && echo "$PWD|$WORKITEM_REPO|$WORKITEM_WORKTREE" > "$LOGDIR/../cwd-$WORKITEM"
 if [ -n "$WORKITEM" ]; then
   stage=$(perl -ne 'print $1 if /^stage:\s*(\S+)/' "$file")
@@ -829,7 +829,7 @@ async fn a_session_starts_in_the_worktree_and_still_belongs_to_the_workspace() {
 
     let logs = w.dir.path().join("logs");
     eventually("stub ran with the workspace and the repo added", || {
-        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.starts_with("argc=8\n")))
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.starts_with("argc=10\n")))
     })
     .await;
 
@@ -1088,6 +1088,25 @@ async fn a_skill_action_starts_the_item_session_with_that_skill() {
     eventually("with the action's skill", || args_log(&w).contains("CHECK STEPS")).await;
     let (status, _) = post(&w, "/api/workitems/app/T-41-qa/action/Check", "").await;
     assert_eq!(status, StatusCode::CONFLICT, "the session is the lock");
+}
+
+#[tokio::test]
+async fn a_claude_item_session_records_its_run_with_the_session_id_it_was_given() {
+    let w = world();
+    write_item(&w.ws, "T-42-runs", "in_development", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-42-runs/session", r#"{"prompt":"hi"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the session started", || w.tmux.has("wi-T-42-runs")).await;
+
+    let line = fs::read_to_string(w.ws.join("T-42-runs/runs.jsonl")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(record["stage"], "in_development");
+    let id = record["session_id"].as_str().unwrap();
+    eventually("the agent got that id", || args_log(&w).contains(&format!("session_id={id}"))).await;
+
+    let runs: serde_json::Value = serde_json::from_str(&get(&w, "/api/workitems/app/T-42-runs/runs").await).unwrap();
+    assert_eq!(runs["runs"][0]["session_id"], id);
+    assert_eq!(runs["runs"][0]["live"], true);
 }
 
 const BB_PR: &str = "pr: https://bitbucket.org/ws/slug/pull-requests/1\n";
@@ -2082,7 +2101,7 @@ async fn an_item_on_a_board_without_a_repo_runs_in_its_folder_with_every_repo_ad
     assert_eq!(Path::new(&pwd).canonicalize().unwrap(), w.ws.join("T-60-idea").canonicalize().unwrap(), "starts in the item folder");
     assert_eq!(repo, "", "no WORKITEM_REPO");
     let log = args_log(&w);
-    assert!(log.starts_with("argc=8\nclaude_md=1\n"), "--add-dir, workspace, the other boards' repo, --mcp-config, its file, --settings, hooks, prompt: {log}");
+    assert!(log.starts_with("argc=10\nclaude_md=1\n"), "--add-dir, workspace, the other boards' repo, --mcp-config, its file, --settings, hooks, --session-id, its id, prompt: {log}");
     assert!(log.contains("ANALYZE STEPS") && log.contains("board without a repo"), "{log}");
     let pipelines = state(&w, "pipelines").await;
     assert!(pipelines.contains(r#""name":"intake""#) && !pipelines.contains(r#""repo":null"#), "{pipelines}");

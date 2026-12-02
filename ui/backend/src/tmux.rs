@@ -14,6 +14,8 @@ pub struct Session {
     pub workspace: PathBuf,
     /// The agent waits for input: `workitem-notify` set `@workitem_waiting` (create sessions only).
     pub waiting: bool,
+    /// The session id of the Claude item run it holds: its `@workitem_run` option, else empty.
+    pub run: String,
 }
 
 /// Session option `launch::start` sets to the workspace folder.
@@ -21,6 +23,9 @@ pub const WORKSPACE_OPTION: &str = "@workitem_workspace";
 
 /// Session option `workitem-notify` sets while a create session waits for input.
 const WAITING_OPTION: &str = "@workitem_waiting";
+
+/// Session option `launch::spawn` sets to the session id of a Claude item run.
+pub const RUN_OPTION: &str = "@workitem_run";
 
 pub fn command(socket: Option<&str>) -> Command {
     let mut command = Command::new("tmux");
@@ -33,7 +38,7 @@ pub fn command(socket: Option<&str>) -> Command {
 /// All tmux sessions; empty when no server is running.
 pub async fn sessions(socket: Option<&str>) -> Vec<Session> {
     let output = command(socket)
-        .args(["list-sessions", "-F", &format!("#{{session_name}}\t#{{{WORKSPACE_OPTION}}}\t#{{{WAITING_OPTION}}}")])
+        .args(["list-sessions", "-F", &format!("#{{session_name}}\t#{{{WORKSPACE_OPTION}}}\t#{{{WAITING_OPTION}}}\t#{{{RUN_OPTION}}}")])
         .output()
         .await;
     let Ok(output) = output else {
@@ -45,13 +50,14 @@ pub async fn sessions(socket: Option<&str>) -> Vec<Session> {
     String::from_utf8_lossy(&output.stdout).lines().map(parse_session).collect()
 }
 
-/// One `list-sessions` line: name, workspace option, waiting option (both may be empty).
+/// One `list-sessions` line: name, workspace, waiting and run options (the options may be empty).
 fn parse_session(line: &str) -> Session {
-    let mut fields = line.splitn(3, '\t');
+    let mut fields = line.splitn(4, '\t');
     let name = fields.next().unwrap_or_default().to_string();
     let workspace = fields.next().unwrap_or_default().into();
     let waiting = !fields.next().unwrap_or_default().is_empty();
-    Session { name, workspace, waiting }
+    let run = fields.next().unwrap_or_default().to_string();
+    Session { name, workspace, waiting, run }
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -116,6 +122,8 @@ mod tests {
         assert_eq!((s.name.as_str(), s.workspace.as_path(), s.waiting), ("wi-new-1", Path::new("/w/app"), true));
         let s = parse_session("wi-new-2\t/w/app\t");
         assert!(!s.waiting);
+        let s = parse_session("wi-x\t/w/app\t\tabc");
+        assert_eq!((s.waiting, s.run.as_str()), (false, "abc"));
         let s = parse_session("other");
         assert_eq!((s.name.as_str(), s.workspace.as_os_str().is_empty(), s.waiting), ("other", true, false));
     }
