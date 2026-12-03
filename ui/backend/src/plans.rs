@@ -72,12 +72,13 @@ fn record(workspace: &Workspace, id: &str) -> Option<PathBuf> {
     (valid_id(id) && path.is_file()).then_some(path)
 }
 
-/// The text between `## <name>` and the next `## ` heading, trimmed.
+/// The text between `## <name>` and the next `## ` heading, trimmed. `Plan` is the record's last section and runs
+/// to the end, since the plan holds `## ` headings of its own (decision 97).
 fn section(text: &str, name: &str) -> Option<String> {
     let heading = format!("## {name}");
     let mut lines = text.lines().skip_while(|line| line.trim_end() != heading);
     lines.next()?;
-    let body = lines.take_while(|line| !line.starts_with("## ")).collect::<Vec<_>>().join("\n");
+    let body = lines.take_while(|line| name == "Plan" || !line.starts_with("## ")).collect::<Vec<_>>().join("\n");
     Some(body.trim().to_string())
 }
 
@@ -360,5 +361,12 @@ mod tests {
         assert_eq!(section(text, "Prompt").as_deref(), Some("x\ny"));
         assert_eq!(section(text, "Plan").as_deref(), Some("1. z"));
         assert_eq!(section(text, "Other"), None);
+    }
+
+    #[test]
+    fn the_plan_runs_past_its_own_headings() {
+        let text = "---\na: b\n---\n\n## Prompt\n\nx\n\n## Plan\n\n## Sub\n\n1. z\n";
+        assert_eq!(section(text, "Prompt").as_deref(), Some("x"));
+        assert_eq!(section(text, "Plan").as_deref(), Some("## Sub\n\n1. z"));
     }
 }
