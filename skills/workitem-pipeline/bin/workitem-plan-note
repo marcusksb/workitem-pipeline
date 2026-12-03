@@ -34,12 +34,12 @@ def one_line(text):
 
 
 def set_plan(body, plan):
-    """Replaces the `## Plan` section (or appends one); `## Prompt` and anything else stay."""
+    """Replaces the `## Plan` section (or appends one); `## Prompt` stays. Plan is the record's last section and
+    runs to the end, since the plan itself may hold `## ` headings."""
     section = f"## Plan\n\n{plan.strip()}\n"
-    match = re.search(r"^## Plan\s*$.*?(?=^## |\Z)", body, re.M | re.S)
+    match = re.search(r"^## Plan[ \t]*$", body, re.M)
     if match:
-        rest = body[match.end():]
-        return body[: match.start()] + section + ("\n" + rest if rest else "")
+        return body[: match.start()] + section
     return body.rstrip("\n") + "\n\n" + section
 
 
