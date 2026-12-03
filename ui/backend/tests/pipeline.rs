@@ -2002,6 +2002,48 @@ async fn the_bundled_age_out_script_deletes_or_moves_old_items_and_spares_new_on
     assert!(items.join("T-41-new").exists() && items.join("T-42-pr").exists());
 }
 
+#[tokio::test]
+async fn age_out_in_stage_removes_merged_items_a_week_in_the_stage_with_their_worktree() {
+    let w = world();
+    let old = "stage_entered_at: 2020-01-01T10:00:00Z\n";
+    let pr = "pr: https://github.com/o/r/pull/1\n";
+    write_item(&w.ws, "T-43-merged", "done", &format!("{old}{pr}pr_state: merged\n"));
+    write_item(&w.ws, "T-44-no-pr", "done", old);
+    write_item(&w.ws, "T-45-recent", "done", &format!("stage_entered_at: 2999-01-01T10:00:00Z\n{pr}pr_state: merged\n"));
+    write_item(&w.ws, "T-46-open", "done", &format!("{old}{pr}pr_state: open\n"));
+    write_item(&w.ws, "T-47-follow-up", "done", &format!("{old}{pr}pr_state: merged\n"));
+    let follow_up = w.ws.join("T-47-follow-up/workitem.md");
+    fs::write(&follow_up, fs::read_to_string(&follow_up).unwrap() + "\n## Follow-ups\n\n- [ ] tell someone\n").unwrap();
+    write_item(&w.ws, "T-48-unstamped", "done", &format!("{pr}pr_state: merged\n"));
+    write_item(&w.ws, "T-49-blocked", "done", old);
+    let blocked = w.ws.join("T-49-blocked/workitem.md");
+    fs::write(&blocked, fs::read_to_string(&blocked).unwrap().replace("agent_status: ok", "agent_status: blocked: why")).unwrap();
+    write_item(&w.ws, "T-50-parent", "qa", "");
+    write_item(&w.ws, "T-51-child", "done", &format!("{old}parent: T-50-parent\n"));
+    write_item(&w.ws, "T-52-orphan", "done", &format!("{old}parent: T-gone\n"));
+    git(&["init", "-q"], &w.repo);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"], &w.repo);
+    let worktree = w.ws.join(".worktrees/repo-T-43-merged");
+    git(&["worktree", "add", "-q", "-b", "wt", worktree.to_str().unwrap()], &w.repo);
+    fs::write(
+        w.ws.join("boards/default.json"),
+        board(&w, r#"[{"name":"done","watch":{"every":"1h","command":"age-out","args":["--in-stage","7d","--merged","--delete"]}}]"#).replace(r#""entry": "qa""#, r#""entry": "done""#),
+    )
+    .unwrap();
+    settle(&w).await;
+    let items = w.ws.clone();
+    eventually("merged and PR-less items a week in the stage are removed", || {
+        !items.join("T-43-merged").exists() && !items.join("T-44-no-pr").exists() && !items.join("T-52-orphan").exists()
+    })
+    .await;
+    assert!(!worktree.exists(), "worktree removed");
+    for kept in ["T-45-recent", "T-46-open", "T-47-follow-up", "T-48-unstamped", "T-49-blocked", "T-51-child"] {
+        assert!(items.join(kept).exists(), "{kept} is kept");
+    }
+    let stamped = field(&w.ws, "T-48-unstamped", "stage_entered_at");
+    assert!(stamped.len() == 20 && stamped.ends_with('Z') && stamped.as_str() > "2026", "an unstamped item gets one now: {stamped}");
+}
+
 async fn post_bearer(w: &World, uri: &str) -> (StatusCode, String) {
     let request = Request::post(uri)
         .header(header::HOST, format!("127.0.0.1:{}", w.state.port))
