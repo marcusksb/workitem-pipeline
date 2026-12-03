@@ -6,6 +6,10 @@ watcher. The token comes from the config file and goes in an Authorization heade
 import json, os, re, sys, urllib.error, urllib.parse, urllib.request
 
 
+class Unreachable(SystemExit):
+    """The backend did not answer. Exits a caller that does not catch it."""
+
+
 def request(method, path, body=None):
     """Returns (status, message). `message` is the backend's `error` text when it sent one."""
     workspace = os.environ.get("WORKITEM_WORKSPACE") or sys.exit("WORKITEM_WORKSPACE is not set (run this from a watcher)")
@@ -33,7 +37,7 @@ def request(method, path, body=None):
             pass
         return e.code, text or str(e.reason)
     except urllib.error.URLError as e:
-        sys.exit(f"cannot reach workitem-ui on port {port}: {e.reason}")
+        raise Unreachable(f"cannot reach workitem-ui on port {port}: {e.reason}")
 
 
 def item_path(dir, *rest):

@@ -2018,6 +2018,9 @@ async fn age_out_in_stage_removes_merged_items_a_week_in_the_stage_with_their_wo
     write_item(&w.ws, "T-49-blocked", "done", old);
     let blocked = w.ws.join("T-49-blocked/workitem.md");
     fs::write(&blocked, fs::read_to_string(&blocked).unwrap().replace("agent_status: ok", "agent_status: blocked: why")).unwrap();
+    write_item(&w.ws, "T-50-parent", "qa", "");
+    write_item(&w.ws, "T-51-child", "done", &format!("{old}parent: T-50-parent\n"));
+    write_item(&w.ws, "T-52-orphan", "done", &format!("{old}parent: T-gone\n"));
     git(&["init", "-q"], &w.repo);
     git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"], &w.repo);
     let worktree = w.ws.join(".worktrees/repo-T-43-merged");
@@ -2029,9 +2032,12 @@ async fn age_out_in_stage_removes_merged_items_a_week_in_the_stage_with_their_wo
     .unwrap();
     settle(&w).await;
     let items = w.ws.clone();
-    eventually("merged and PR-less items a week in the stage are removed", || !items.join("T-43-merged").exists() && !items.join("T-44-no-pr").exists()).await;
+    eventually("merged and PR-less items a week in the stage are removed", || {
+        !items.join("T-43-merged").exists() && !items.join("T-44-no-pr").exists() && !items.join("T-52-orphan").exists()
+    })
+    .await;
     assert!(!worktree.exists(), "worktree removed");
-    for kept in ["T-45-recent", "T-46-open", "T-47-follow-up", "T-48-unstamped", "T-49-blocked"] {
+    for kept in ["T-45-recent", "T-46-open", "T-47-follow-up", "T-48-unstamped", "T-49-blocked", "T-51-child"] {
         assert!(items.join(kept).exists(), "{kept} is kept");
     }
     let stamped = field(&w.ws, "T-48-unstamped", "stage_entered_at");
