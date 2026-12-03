@@ -1,8 +1,10 @@
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 import concurrent_write
@@ -176,6 +178,19 @@ class WorkitemMoveTest(unittest.TestCase):
         self.assertEqual(self.run_move(str(self.item), "build").returncode, 0)
         self.assertNotIn("handler_attempts", (self.item / "workitem.md").read_text())
         self.assertIn("stage: build", (self.item / "workitem.md").read_text())
+
+    def test_a_move_and_a_board_switch_stamp_when_the_item_entered_the_stage(self):
+        self.named_board("dev", stages=[{"name": "idea", "next": ["build"]}, {"name": "build"}])
+        self.named_board("research")
+        self.write("idea", extra="stage_entered_at: 2020-01-01T00:00:00Z\n")
+        stamp = re.compile(r"^stage_entered_at: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$", re.M)
+        for args in (["build"], ["--board", "research"]):
+            before = datetime.now(timezone.utc).replace(microsecond=0)
+            self.assertEqual(self.run_move(str(self.item), *args).returncode, 0)
+            found = stamp.findall((self.item / "workitem.md").read_text())
+            self.assertEqual(len(found), 1, args)
+            entered = datetime.strptime(found[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            self.assertTrue(before <= entered <= datetime.now(timezone.utc), (args, found))
 
     def test_invalid_board_file_is_refused(self):
         self.write("idea")
