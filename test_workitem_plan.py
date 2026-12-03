@@ -54,6 +54,13 @@ class PlanTest(unittest.TestCase):
         text = self.record.read_text()
         self.assertTrue(text.endswith("## Prompt\n\nt\n\n## Plan\n\nsecond\n"), text)
 
+    def test_plan_with_level_2_headings_is_replaced(self):
+        self.run_script("workitem-plan-note", "--plan", stdin="## A\n\nfirst\n")
+        self.run_script("workitem-plan-note", "--plan", stdin="## B\n\nsecond\n")
+        text = self.record.read_text()
+        self.assertTrue(text.endswith("## Prompt\n\nt\n\n## Plan\n\n## B\n\nsecond\n"), text)
+        self.assertNotIn("first", text)
+
     def test_empty_plan_is_refused(self):
         self.assertEqual(self.run_script("workitem-plan-note", "--plan", stdin="  \n").returncode, 1)
         self.assertNotIn("## Plan", self.record.read_text())

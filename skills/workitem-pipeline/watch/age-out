@@ -10,7 +10,7 @@ items of the column as a JSON array on stdin.
 
 --older-than measures age from the item's `created` date; --in-stage from `stage_entered_at`,
 which workitem-move writes on every move. An item without that stamp gets it now, so it goes one
-full period later, not at once (decision 97).
+full period later, not at once (decision 98).
 
 --merged acts only on items whose PR is merged (`pr_state: merged`) or that have no PR.
 

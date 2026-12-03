@@ -243,7 +243,7 @@ def enter(path, text, fields, board, stage, extra=None):
         if unmet:
             fail(f"'{stage}' requires {unmet}")
     # A new stage starts its handler's attempts over (see watch/run-items); `stage_entered_at` is
-    # what `age-out --in-stage` measures from (decision 97).
+    # what `age-out --in-stage` measures from (decision 98).
     entered = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     set_fields(path, {"stage": stage, "stage_entered_at": entered, "agent_status": "ok", "handler_attempts": None,
                       **stages[stage].get("on_enter", {}), **(extra or {})})
