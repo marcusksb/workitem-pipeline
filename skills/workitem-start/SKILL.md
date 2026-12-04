@@ -44,7 +44,7 @@ Read the matched `workitem.md` and parse the frontmatter.
 
 ### Step 3 — Move it to in_development
 
-If your prompt says the item is already in the development stage (approving at the gate moves it there), skip this move. If the stage is `ready_for_development`, run `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-move <workitem-dir> in_development` **before** doing any other work, so the state is durable even if the session is interrupted. It refuses when `approved` is not `true`: report that and stop. Do not edit `stage:` by hand. Then set `agent_status: working`: `working` while an agent is actively on it, `blocked: <reason>` when it's stopped for a human decision, `ok` once it's clean and handed off. This is what lets anyone check a workitem's real-time state without reading this session's scrollback.
+If your prompt says the item is already in the development stage (approving at the gate moves it there), skip this move. If the stage is `ready_for_development`, run `python3 ~/.claude/skills/workload/bin/workitem-move <workitem-dir> in_development` **before** doing any other work, so the state is durable even if the session is interrupted. It refuses when `approved` is not `true`: report that and stop. Do not edit `stage:` by hand. Then set `agent_status: working`: `working` while an agent is actively on it, `blocked: <reason>` when it's stopped for a human decision, `ok` once it's clean and handed off. This is what lets anyone check a workitem's real-time state without reading this session's scrollback.
 
 Also record who's doing the work, regardless of inline vs. background. In a tmux session started by the pipeline with an agent other than Claude Code, write that session name (`wi-<dir>`) as `session:`. Otherwise call `ListAgents` — its result always states "This session is `<name>` [ref]", even for a plain inline run with no spawned agent. Write that name into the frontmatter as `session:`. This makes every workitem joinable via `SendMessage` to that name, not just the ones launched through Step 4b. (Step 4b overwrites this with the spawned agent's own name once it exists — that agent, not this launching session, is now the one doing the work.)
 
@@ -112,17 +112,17 @@ Read `pr_mode` from the frontmatter.
 
 `<next>` is the stage marked `(default)` under "Allowed next stages" in your prompt (`in_review` on the bundled board). Only when `<next>` is `in_review` does this skill mark the PR ready. Otherwise the stage before `in_review` (a self-review or QA stage) does it, and the PR stays a draft here.
 
-- `none` → no PR. If `<next>` is not `in_review`, run `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-move <workitem-dir> <next>` once rubocop and the specs pass (it also sets `agent_status: ok`). Otherwise skip this step.
+- `none` → no PR. If `<next>` is not `in_review`, run `python3 ~/.claude/skills/workload/bin/workitem-move <workitem-dir> <next>` once rubocop and the specs pass (it also sets `agent_status: ok`). Otherwise skip this step.
 - `draft` or `ready` → this repo's own rule is to **always** create PRs as drafts regardless of `pr_mode`; if `pr_mode: ready`, tell the user about the conflict and default to draft unless they explicitly override.
-- The PR body must carry the line `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-issue pr-line <workitem file>` prints (`Closes owner/repo#123` for a GitHub issue, so the merge closes it; the key for Jira; nothing without an issue).
+- The PR body must carry the line `python3 ~/.claude/skills/workload/bin/workitem-issue pr-line <workitem file>` prints (`Closes owner/repo#123` for a GitHub issue, so the merge closes it; the key for Jira; nothing without an issue).
 - As soon as the PR is opened, write its URL into the workitem frontmatter as a new `pr:` field — the board's PR watchers need it to find this PR later.
-- Start `/monitor-pr {pr}` per AGENTS.md. While it idles until CI finishes, keep `agent_status: waiting: CI on PR #{pr}`; set `agent_status: working` whenever it acts. Once it reports CI green and comments addressed: if `<next>` is `in_review`, do **Mark ready for review** below. Then run `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-move <workitem-dir> <next>` (it also sets `agent_status: ok`) — from here, the next stage's handler or the board's PR watchers take over.
+- Start `/monitor-pr {pr}` per AGENTS.md. While it idles until CI finishes, keep `agent_status: waiting: CI on PR #{pr}`; set `agent_status: working` whenever it acts. Once it reports CI green and comments addressed: if `<next>` is `in_review`, do **Mark ready for review** below. Then run `python3 ~/.claude/skills/workload/bin/workitem-move <workitem-dir> <next>` (it also sets `agent_status: ok`) — from here, the next stage's handler or the board's PR watchers take over.
 
 #### Mark ready for review
 
 Other handlers (self-review, QA) point here, so this is written once.
 
-1. `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-pr ready <workitem file>`. Then, if the board file (`<workspace>/boards/<board>.json`) has `"reviewers"` (an `org/team`), `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-pr add-reviewer <workitem file> <reviewers>`; without it, add no reviewer. If adding the team fails, say so in your report but still move on.
+1. `python3 ~/.claude/skills/workload/bin/workitem-pr ready <workitem file>`. Then, if the board file (`<workspace>/boards/<board>.json`) has `"reviewers"` (an `org/team`), `python3 ~/.claude/skills/workload/bin/workitem-pr add-reviewer <workitem file> <reviewers>`; without it, add no reviewer. If adding the team fails, say so in your report but still move on.
 2. Do not touch the issue: entering the PR stage moves it (see Step 3).
 
 ### Step 8 — Report

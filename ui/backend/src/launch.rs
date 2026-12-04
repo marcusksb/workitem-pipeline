@@ -108,7 +108,7 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
     let agent = Some(state.store.agent_for(workspace)).filter(|a| resume.is_none() || a.kind == AgentKind::Claude).unwrap_or(Agent { kind: AgentKind::Claude, command: None });
     let program = program(state, &agent)?;
     let (claude_settings, mcp): (OsString, _) = match &scope {
-        Scope::Item(place) => (state.skills_dir.join("workitem-pipeline/hooks.json").into(), Some(Mcp::new(state, workspace, place.dir))),
+        Scope::Item(place) => (state.skills_dir.join("workload/hooks.json").into(), Some(Mcp::new(state, workspace, place.dir))),
         Scope::Workspace => (create_settings(state).into(), None),
     };
     let launch = Launch { dirs: &dirs, claude_settings, model: model.as_deref(), mcp: mcp.as_ref(), plan: false };
@@ -139,7 +139,7 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
     }
     if let Some((folder, record)) = run {
         if let Err(e) = crate::runs::append(&folder, &record) {
-            eprintln!("workitem-ui: {}: {e}", folder.join("runs.jsonl").display());
+            eprintln!("workload: {}: {e}", folder.join("runs.jsonl").display());
         }
     }
     Ok(())
@@ -209,7 +209,7 @@ fn model_args(kind: AgentKind, model: &str) -> Vec<OsString> {
 
 /// The plugin or extension of `kind` that reports waiting and runs the planning guards.
 fn glue(state: &AppState, kind: AgentKind) -> PathBuf {
-    state.skills_dir.join("workitem-pipeline/agents").join(kind.name()).join("workitem-notify.ts")
+    state.skills_dir.join("workload/agents").join(kind.name()).join("workitem-notify.ts")
 }
 
 /// Config that opencode merges over the user's own: the glue plugin, the item's MCP server, and
@@ -218,7 +218,7 @@ fn glue(state: &AppState, kind: AgentKind) -> PathBuf {
 /// prompt for it shows as blocked. The env reaches tmux in argv, so the MCP token is only named:
 /// opencode reads it from its 0600 file (`{file:...}`).
 fn opencode_config(state: &AppState, launch: &Launch) -> Result<String, String> {
-    let pipeline = state.skills_dir.join("workitem-pipeline");
+    let pipeline = state.skills_dir.join("workload");
     let plugin = pipeline.join("agents/opencode/workitem-notify.ts");
     let mut allowed: Vec<PathBuf> = launch.dirs.to_vec();
     allowed.push(pipeline.clone());
@@ -234,7 +234,7 @@ fn opencode_config(state: &AppState, launch: &Launch) -> Result<String, String> 
     if launch.plan {
         // The guard covers edit tools only, so a shell command asks first, as in Claude's
         // planning sessions; the record's own helper runs without asking.
-        let note = state.skills_dir.join("workitem-pipeline/bin/workitem-plan-note");
+        let note = state.skills_dir.join("workload/bin/workitem-plan-note");
         config["permission"]["bash"] = json!({ "*": "ask", format!("python3 {}*", note.display()): "allow" });
     }
     if let Some(mcp) = launch.mcp {
@@ -412,7 +412,7 @@ fn create_settings(state: &AppState) -> String {
 }
 
 fn bin_script(state: &AppState, name: &str) -> String {
-    state.skills_dir.join("workitem-pipeline/bin").join(name).display().to_string()
+    state.skills_dir.join("workload/bin").join(name).display().to_string()
 }
 
 /// A hook entry that runs bundled script `name` with `args`.
@@ -575,7 +575,7 @@ Move it with python3 {mv} {file} <stage>. Only workitem-move changes stage:.\n",
         board = place.board,
         file = place.file().display(),
         stage = stage.name,
-        mv = state.skills_dir.join("workitem-pipeline/bin/workitem-move").display(),
+        mv = state.skills_dir.join("workload/bin/workitem-move").display(),
     )
 }
 
@@ -789,8 +789,8 @@ pub fn fix_board_prompt(state: &AppState, workspace: &Workspace, board: &str, er
         "Fix the configuration of board {board} of the workitem workspace {dir}. Its file is {file}.\n\
 The web UI reports:\n{found}\n\
 Skills and watch scripts resolve from the board's folder (boards/{board}/skills, boards/{board}/watch), then the workspace's \
-(skills, watch), then the bundled folder {bundled} (its workitem-pipeline/watch for scripts). The bundled skills are usually \
-symlinks that install.sh of the workitem-pipeline repo creates; a missing one there means it was not re-run.\n\
+(skills, watch), then the bundled folder {bundled} (its workload/watch for scripts). The bundled skills are usually \
+symlinks that install.sh of the workload repo creates; a missing one there means it was not re-run.\n\
 Find the cause of each problem and fix it: create or link the missing file, or correct the name in the board file. \
 Do not change workitems. When the right fix is unclear (a typo or a skill still to write), explain the options here and ask.\n\
 The web UI re-checks the board every few seconds, so the problems disappear from the board once fixed.\n\

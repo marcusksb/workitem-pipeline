@@ -1,6 +1,6 @@
-"""Calls to the running backend (workitem-ui) for scripts it starts.
+"""Calls to the running backend (workload) for scripts it starts.
 
-Uses WORKITEM_WORKSPACE, WORKITEM_UI_PORT and WORKITEM_UI_CONFIG, which the backend sets for a
+Uses WORKITEM_WORKSPACE, WORKLOAD_PORT and WORKLOAD_CONFIG, which the backend sets for a
 watcher. The token comes from the config file and goes in an Authorization header.
 """
 import json, os, re, sys, urllib.error, urllib.parse, urllib.request
@@ -13,8 +13,8 @@ class Unreachable(SystemExit):
 def request(method, path, body=None):
     """Returns (status, message). `message` is the backend's `error` text when it sent one."""
     workspace = os.environ.get("WORKITEM_WORKSPACE") or sys.exit("WORKITEM_WORKSPACE is not set (run this from a watcher)")
-    port = os.environ.get("WORKITEM_UI_PORT", "7373")
-    config = os.environ.get("WORKITEM_UI_CONFIG") or os.path.expanduser("~/.workitems-pipeline/config.toml")
+    port = os.environ.get("WORKLOAD_PORT", "7373")
+    config = os.environ.get("WORKLOAD_CONFIG") or os.path.expanduser("~/.workload/config.toml")
     with open(config) as f:
         match = re.search(r'^token\s*=\s*"([^"]+)"', f.read(), re.M)
     if not match:
@@ -37,7 +37,7 @@ def request(method, path, body=None):
             pass
         return e.code, text or str(e.reason)
     except urllib.error.URLError as e:
-        raise Unreachable(f"cannot reach workitem-ui on port {port}: {e.reason}")
+        raise Unreachable(f"cannot reach workload on port {port}: {e.reason}")
 
 
 def item_path(dir, *rest):

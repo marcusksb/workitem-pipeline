@@ -98,7 +98,7 @@ export type PrConversation = { body: string; notes: PrNote[] };
 /** A script that runs once for the whole workspace on a timer; `implicit` ones are not in `workspace.toml`. */
 export type WorkspaceWatch = { every: string; command: string; args: string[]; implicit: boolean };
 
-/** A folder in `~/.workitems-pipeline/workspaces`. `agent`: executable that runs its sessions instead of the default `claude`.
+/** A folder in `~/.workload/workspaces`. `agent`: executable that runs its sessions instead of the default `claude`.
  * `issue_tracker`: `jira` or `github`. `github_account`: the gh login its processes use, else gh's active one.
  * `bkt_context`: the bkt context its Bitbucket calls run with, else bkt's active one.
  * `watch`: its watchers (only in the list). `error`: why `workspace.toml` is not in use; its last valid version is.

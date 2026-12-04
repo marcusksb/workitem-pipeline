@@ -9,15 +9,15 @@ from pathlib import Path
 
 import concurrent_write
 
-MOVE = Path(__file__).parent / "skills/workitem-pipeline/bin/workitem-move"
-MIGRATE = Path(__file__).parent / "skills/workitem-pipeline/bin/workitem-migrate"
+MOVE = Path(__file__).parent / "skills/workload/bin/workitem-move"
+MIGRATE = Path(__file__).parent / "skills/workload/bin/workitem-migrate"
 BRIEF = "\n## Review brief\n\n" + "".join(
     f"### {name}\nx\n" for name in ["Findings", "Plan", "Risk", "Size", "Test plan", "Assumptions", "Links"]
 )
 
 
 BOARDS = Path(__file__).parent / "testdata/boards"
-BUNDLED = json.loads((Path(__file__).parent / "skills/workitem-pipeline/pipeline.json").read_text())
+BUNDLED = json.loads((Path(__file__).parent / "skills/workload/pipeline.json").read_text())
 
 
 class WorkitemMoveTest(unittest.TestCase):
@@ -310,7 +310,7 @@ class WorkitemMoveTest(unittest.TestCase):
         socket = f"wi-move-test-{os.getpid()}"
         subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "wi-X-1-test", "sleep 60"], check=True)
         try:
-            result = self.run_move(str(self.item), "--board", "research", WORKITEM_UI_TMUX_SOCKET=socket)
+            result = self.run_move(str(self.item), "--board", "research", WORKLOAD_TMUX_SOCKET=socket)
             self.assertEqual(result.returncode, 1)
             self.assertIn("session", result.stderr)
             self.assertEqual(self.stage(), "stage: analyze")
@@ -344,7 +344,7 @@ class MigrateTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def migrate(self, *args):
-        env = {**os.environ, "WORKITEM_UI_HOME": str(self.home), "WORKITEM_UI_TMUX_SOCKET": f"wi-migrate-test-{os.getpid()}"}
+        env = {**os.environ, "WORKLOAD_HOME": str(self.home), "WORKLOAD_TMUX_SOCKET": f"wi-migrate-test-{os.getpid()}"}
         return subprocess.run(["python3", str(MIGRATE), *args], capture_output=True, text=True, env=env)
 
     def test_moves_items_boards_and_plans_into_the_workspace(self):

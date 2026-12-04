@@ -1,6 +1,6 @@
 //! The boards of a workspace: `<workspace>/boards/<name>.json`, each with its repo, its stages in
 //! column order and what runs in each. `workitem-move` enforces the same file; this side only
-//! reads it. The bundled `workitem-pipeline/pipeline.json` is the template for a new board.
+//! reads it. The bundled `workload/pipeline.json` is the template for a new board.
 use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}, time::Duration};
 
 use serde::{Deserialize, Serialize};
@@ -500,7 +500,7 @@ impl AppState {
                     cached.error = None;
                 }
                 Err(error) => {
-                    eprintln!("workitem-ui: {key}: {error}");
+                    eprintln!("workload: {key}: {error}");
                     cached.error = Some(error);
                 }
             }
@@ -563,7 +563,7 @@ impl AppState {
         if path.exists() {
             return Err(format!("board '{name}' already exists"));
         }
-        let template = fs::read_to_string(self.skills_dir.join("workitem-pipeline/pipeline.json")).map_err(|e| e.to_string())?;
+        let template = fs::read_to_string(self.skills_dir.join("workload/pipeline.json")).map_err(|e| e.to_string())?;
         let text = board_text(&template, &repo, board.issue_project, board.reviewers, &workspace.issue_tracker)?;
         check_tracker(&Pipeline::parse(&text)?, &workspace.issue_tracker)?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn the_bundled_board_merges_and_rebases_from_its_pr_stage() {
-        let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/workitem-pipeline/pipeline.json")).unwrap();
+        let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/workload/pipeline.json")).unwrap();
         let board = Pipeline::parse(&board_text_with_repo(&text, Path::new("/")).unwrap()).unwrap();
         let stage = board.stages.iter().find(|s| s.watches_prs()).unwrap();
         let runs: Vec<_> = stage.actions.iter().map(|a| (a.script.as_deref().unwrap(), a.args.join(" "))).collect();
@@ -931,7 +931,7 @@ mod tests {
 
     #[test]
     fn the_bundled_file_is_a_valid_template() {
-        let text = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills/workitem-pipeline/pipeline.json")).unwrap();
+        let text = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills/workload/pipeline.json")).unwrap();
         let pipeline = Pipeline::parse(&board_text(&text, Path::new("/"), "", "", "jira").unwrap()).unwrap();
         assert_eq!(pipeline.entry, "analyze");
         assert_eq!(pipeline.stages.len(), 5);

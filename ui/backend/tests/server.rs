@@ -7,7 +7,7 @@ use http_body_util::BodyExt;
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::{client::IntoClientRequest, Message}};
 use tower::ServiceExt;
-use workitem_ui::{config::Store, router, AppState, Shared};
+use workload::{config::Store, router, AppState, Shared};
 
 mod common;
 use common::Tmux;

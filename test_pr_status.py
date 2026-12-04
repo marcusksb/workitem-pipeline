@@ -3,7 +3,7 @@ import importlib.machinery, importlib.util, json, os, stat, subprocess, sys, tem
 sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PATH = os.path.join(HERE, "skills/workitem-pipeline/watch/pr-status")
+PATH = os.path.join(HERE, "skills/workload/watch/pr-status")
 loader = importlib.machinery.SourceFileLoader("pr_status", PATH)
 spec = importlib.util.spec_from_loader("pr_status", loader)
 pr = importlib.util.module_from_spec(spec)

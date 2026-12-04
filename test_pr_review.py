@@ -2,7 +2,7 @@ import importlib.machinery, importlib.util, os, sys, unittest
 
 sys.dont_write_bytecode = True
 
-PATH = os.path.join(os.path.dirname(__file__), "skills/workitem-pipeline/watch/pr-review")
+PATH = os.path.join(os.path.dirname(__file__), "skills/workload/watch/pr-review")
 loader = importlib.machinery.SourceFileLoader("pr_review", PATH)
 spec = importlib.util.spec_from_loader("pr_review", loader)
 pr = importlib.util.module_from_spec(spec)

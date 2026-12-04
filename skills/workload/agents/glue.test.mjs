@@ -1,5 +1,5 @@
 // Feeds each agent's hook glue fake events and checks that the real bin/workitem-notify marks the
-// workitem the way Claude's Notification hook would. Run: node --test skills/workitem-pipeline/agents/
+// workitem the way Claude's Notification hook would. Run: node --test skills/workload/agents/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";

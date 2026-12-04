@@ -1,7 +1,7 @@
 import json, os, subprocess, sys, tempfile, threading, unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills/workitem-pipeline/watch/issue-status")
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills/workload/watch/issue-status")
 ISSUES = {
     "MNT-1": ("Ready for QA", "indeterminate"),
     "SHAPE-2": ("Done", "done"),

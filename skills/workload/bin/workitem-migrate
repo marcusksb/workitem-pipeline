@@ -4,7 +4,7 @@
   workitem-migrate --to-workspace <name> --board <board> <repo>
 
 Moves <repo>/.workitems (or <repo>/.claude/workitems) into
-~/.workitems-pipeline/workspaces/<name>/ (WORKITEM_UI_HOME overrides the root). The repo's default
+~/.workload/workspaces/<name>/ (WORKLOAD_HOME overrides the root). The repo's default
 board becomes boards/<board>.json, its other boards boards/<board>-<their name>.json, each with
 `repo` set; items get `board:` rewritten to match. Repo-level skills/ and watch/ go into every new
 board's folder (a board's own files win), learnings.md into the default board's. The agent of the
@@ -33,7 +33,7 @@ def fail(message):
 
 
 def home():
-    return Path(os.environ.get("WORKITEM_UI_HOME") or Path.home() / ".workitems-pipeline")
+    return Path(os.environ.get("WORKLOAD_HOME") or Path.home() / ".workload")
 
 
 def source_dir(repo):
@@ -43,8 +43,8 @@ def source_dir(repo):
 
 def running_sessions(repo):
     command = ["tmux"]
-    if os.environ.get("WORKITEM_UI_TMUX_SOCKET"):
-        command += ["-L", os.environ["WORKITEM_UI_TMUX_SOCKET"]]
+    if os.environ.get("WORKLOAD_TMUX_SOCKET"):
+        command += ["-L", os.environ["WORKLOAD_TMUX_SOCKET"]]
     command += ["list-sessions", "-F", "#{session_name}\t#{@workitem_repo}\t#{session_path}"]
     try:
         listed = subprocess.run(command, capture_output=True, text=True).stdout
