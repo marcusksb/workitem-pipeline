@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatCost, formatDuration, formatTokens } from "./runStats";
+import { formatCost, formatDuration, formatTokens, resumable } from "./runStats";
+import { Run } from "./types";
 
 describe("run statistics formats", () => {
   it("shortens token counts", () => {
@@ -24,5 +25,21 @@ describe("run statistics formats", () => {
     expect(formatDuration(45)).toBe("45s");
     expect(formatDuration(720)).toBe("12m");
     expect(formatDuration(7500)).toBe("2h 5m");
+  });
+});
+
+describe("resumable", () => {
+  const run = (stage: string, live = false) => ({ session_id: "s", started: 1, ended: null, stage, live, models: [], total: {} }) as unknown as Run;
+
+  it("offers the newest run when it is over and of the current stage", () => {
+    expect(resumable([run("in_development")], "in_development")).toBeDefined();
+  });
+
+  it("offers nothing without runs, for a live run, or a run of another stage", () => {
+    expect(resumable([], "in_development")).toBeUndefined();
+    expect(resumable([run("in_development", true)], "in_development")).toBeUndefined();
+    expect(resumable([run("analyze")], "in_development")).toBeUndefined();
+    // Only the newest counts.
+    expect(resumable([run("analyze"), run("in_development")], "in_development")).toBeUndefined();
   });
 });

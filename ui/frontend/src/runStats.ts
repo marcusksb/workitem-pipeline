@@ -1,3 +1,5 @@
+import { Run } from "./types";
+
 /** 1234 -> "1.2k", 2_500_000 -> "2.5M"; small counts as they are. */
 export function formatTokens(count: number): string {
   if (count < 1000) return String(count);
@@ -22,4 +24,10 @@ export function formatDuration(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** The run the terminal tab may resume: the newest, over, and of the stage the item is in now. */
+export function resumable(runs: Run[], stage: string): Run | undefined {
+  const last = runs[0];
+  return last && !last.live && last.stage === stage ? last : undefined;
 }

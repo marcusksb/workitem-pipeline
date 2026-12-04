@@ -46,6 +46,7 @@ export const IconX = make(<path d="M6 6l12 12M18 6L6 18" />);
 export const IconMessage = make(
   <path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12z" />,
 );
+export const IconHistory = make(<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8M12 7.5V12l3 2" />);
 export const IconPlay = make(<path d="M7 4.5v15l13-7.5z" />);
 export const IconPause = make(<path d="M8 5v14M16 5v14" />);
 /** "Zz": snoozing. */
