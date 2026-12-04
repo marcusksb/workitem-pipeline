@@ -1,14 +1,30 @@
+import { useEffect, useState } from "react";
 import { api } from "./api";
 import { isBlocked } from "./boardState";
-import { Item } from "./types";
+import { resumable } from "./runStats";
+import { Item, Run } from "./types";
 import { useRun } from "./useRun";
-import { IconBot, IconPlay, IconStop, IconUnlock } from "./icons";
+import { IconBot, IconHistory, IconPlay, IconStop, IconUnlock } from "./icons";
 import { ActionBar } from "./parts";
 import { Button } from "@/components/ui/button";
 
 /** Agent controls shown above the terminal; the backend enforces the same rules. */
 export function AgentActions({ item, onDone }: { item: Item; onDone: () => void }) {
   const { busy, message, error, run } = useRun(onDone);
+
+  // The newest run is what Resume continues; only an item without a session can resume.
+  const [last, setLast] = useState<Run>();
+  // Bumped after each resume attempt: a refused one may mean a newer run to offer.
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    setLast(undefined);
+    if (item.session) return;
+    let stale = false;
+    api.runs(item).then((report) => !stale && setLast(resumable(report.runs, item.stage)), () => {});
+    return () => {
+      stale = true;
+    };
+  }, [item.workspace, item.dir, item.stage, item.session, reload]);
 
   const canStart = item.approved && item.develops && !item.session && !isBlocked(item);
 
@@ -24,6 +40,12 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
         <Button disabled={busy} onClick={() => run("Start session", () => api.startSession(item))}>
           <IconBot />
           Start agent session
+        </Button>
+      )}
+      {last && !item.session && (
+        <Button disabled={busy} title={`Continue the conversation started ${new Date(last.started * 1000).toLocaleString()}`} onClick={() => run("Resume session", () => api.resumeSession(item, last.session_id).finally(() => setReload((n) => n + 1)))}>
+          <IconHistory />
+          Resume last session
         </Button>
       )}
       {isBlocked(item) && (

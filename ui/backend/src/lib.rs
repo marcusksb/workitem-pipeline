@@ -59,6 +59,8 @@ pub struct AppState {
     pub tokens: std::sync::Mutex<HashMap<String, (std::time::Instant, String)>>,
     /// Where the `bkt` binary is; Bitbucket Cloud runs through it (`watch.rs`, `review.rs`).
     pub bkt: String,
+    /// Claude's `projects` folder, where the transcripts of runs are (`runs.rs`).
+    pub claude_projects: Option<PathBuf>,
 }
 
 impl AppState {
@@ -84,6 +86,7 @@ impl AppState {
             ask_wait: std::time::Duration::from_secs(240),
             account_errors: Default::default(),
             tokens: Default::default(),
+            claude_projects: runs::projects_root(),
             store,
         }
     }
@@ -122,6 +125,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/workitems/{workspace}/{dir}/run", post(actions::run_handler))
         .route("/api/workitems/{workspace}/{dir}/fix", post(actions::fix))
         .route("/api/workitems/{workspace}/{dir}/session", post(actions::start_session))
+        .route("/api/workitems/{workspace}/{dir}/resume", post(actions::resume_session))
         .route("/api/workitems/{workspace}/{dir}/discuss", post(actions::discuss_brief))
         .route("/api/workitems/{workspace}/{dir}/action/{id}", post(actions::run_action))
         .route("/api/workitems/{workspace}/{dir}/remove", post(actions::remove))

@@ -19,7 +19,7 @@ use common::{eventually, Tmux};
 const STUB: &str = r#"#!/bin/bash
 repo="$WORKITEM_REPO"
 file="$WORKITEM_FILE"
-{ echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
+{ echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --resume ] && echo "resume=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
 [ -n "$WORKITEM" ] && echo "$PWD|$WORKITEM_REPO|$WORKITEM_WORKTREE" > "$LOGDIR/../cwd-$WORKITEM"
 if [ -n "$WORKITEM" ]; then
   stage=$(perl -ne 'print $1 if /^stage:\s*(\S+)/' "$file")
@@ -149,6 +149,7 @@ fn world() -> World {
     state.gh = gh.display().to_string();
     state.bkt = bkt.display().to_string();
     state.ask_wait = std::time::Duration::from_millis(1500);
+    state.claude_projects = Some(dir.path().join("claude-config/projects"));
     let board = workitem_ui::pipeline::NewBoard { name: "default", repo: repo.to_str().unwrap(), issue_project: "", reviewers: "" };
     state.add_board(&state.store.workspace("app").unwrap(), &board).unwrap();
     let state = Arc::new(state);
@@ -1107,6 +1108,66 @@ async fn a_claude_item_session_records_its_run_with_the_session_id_it_was_given(
     let runs: serde_json::Value = serde_json::from_str(&get(&w, "/api/workitems/app/T-42-runs/runs").await).unwrap();
     assert_eq!(runs["runs"][0]["session_id"], id);
     assert_eq!(runs["runs"][0]["live"], true);
+}
+
+const RESUMED: &str = "33333333-3333-4333-8333-333333333333";
+
+#[tokio::test]
+async fn resuming_continues_the_last_run_in_its_folder_and_keeps_one_line() {
+    let w = world();
+    let projects = w.state.claude_projects.clone().unwrap();
+    let dir = "T-43-resume";
+    let resume = format!("/api/workitems/app/{dir}/resume");
+    let offered = format!(r#"{{"session_id":"{RESUMED}"}}"#);
+    write_item(&w.ws, dir, "in_development", "");
+    let runs = w.ws.join(dir).join("runs.jsonl");
+    let line = |stage: &str, cwd: &Path| {
+        let cwd = serde_json::to_string(&cwd.display().to_string()).unwrap();
+        format!("{{\"session_id\":\"{RESUMED}\",\"started\":100,\"stage\":\"{stage}\",\"model\":\"opus\",\"cwd\":{cwd},\"usage\":{{}},\"ended\":200}}\n")
+    };
+
+    let (status, body) = post(&w, &resume, &offered).await;
+    assert_eq!((status, body.as_str()), (StatusCode::CONFLICT, r#"{"error":"no recorded Claude session to resume"}"#));
+    fs::write(&runs, line("analyze", &w.repo)).unwrap();
+    let (status, body) = post(&w, &resume, &offered).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("ran in stage analyze"), "{body}");
+    fs::write(&runs, line("in_development", &w.dir.path().join("gone"))).unwrap();
+    let (status, body) = post(&w, &resume, &offered).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("no longer exists"), "{body}");
+    fs::write(&runs, line("in_development", &w.repo)).unwrap();
+    let (status, body) = post(&w, &resume, &offered).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("transcript"), "{body}");
+    assert_eq!(field(&w.ws, dir, "agent_status"), "ok", "a refused resume leaves the status alone");
+
+    fs::create_dir_all(projects.join("p")).unwrap();
+    fs::write(projects.join(format!("p/{RESUMED}.jsonl")), "").unwrap();
+    let (status, body) = post(&w, &resume, r#"{"session_id":"44444444-4444-4444-8444-444444444444"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a session ran since the panel read the runs: {body}");
+    assert!(body.contains("another session ran since"), "{body}");
+    let (status, body) = post(&w, &resume, &offered).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the session started", || w.tmux.has("wi-T-43-resume")).await;
+    eventually("the agent ran", || args_log(&w).contains("argc=")).await;
+    let log = args_log(&w);
+    assert!(log.contains(&format!("resume={RESUMED}")) && log.contains("model=opus"), "{log}");
+    assert!(!log.contains("session_id="), "a resume starts no new conversation: {log}");
+    assert!(log.contains(&format!("last={RESUMED}")), "no prompt: the id is the last argument: {log}");
+    let cwd = fs::read_to_string(w.dir.path().join(format!("cwd-{dir}"))).unwrap();
+    assert!(cwd.starts_with(&format!("{}|", w.repo.display())), "{cwd}");
+    assert_eq!(field(&w.ws, dir, "agent_status"), "working");
+
+    // One line for the conversation, live again: its totals come back when it ends.
+    let text = fs::read_to_string(&runs).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(!text.contains("usage") && !text.contains("ended"), "{text}");
+    let report: serde_json::Value = serde_json::from_str(&get(&w, &format!("/api/workitems/app/{dir}/runs")).await).unwrap();
+    assert_eq!((report["runs"][0]["session_id"].as_str(), report["runs"][0]["live"].as_bool()), (Some(RESUMED), Some(true)));
+
+    let (status, _) = post(&w, &resume, &offered).await;
+    assert_eq!(status, StatusCode::CONFLICT, "the session is the lock");
 }
 
 const BB_PR: &str = "pr: https://bitbucket.org/ws/slug/pull-requests/1\n";
