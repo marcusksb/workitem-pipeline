@@ -115,6 +115,24 @@ fn read(item_dir: &Path) -> Vec<Record> {
     text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
 }
 
+/// The newest run of the item.
+pub fn last(item_dir: &Path) -> Option<Record> {
+    read(item_dir).pop()
+}
+
+/// Makes run `session_id` live again: drops its frozen totals, so the continued conversation is
+/// counted from its transcript and frozen once more when it ends.
+pub fn reopen(item_dir: &Path, session_id: &str) {
+    let _lock = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let records: Vec<Record> = read(item_dir).into_iter().map(|r| if r.session_id == session_id { Record { usage: None, ended: None, ..r } } else { r }).collect();
+    write(item_dir, &records);
+}
+
+/// Whether Claude kept a transcript of the session in some project folder under `projects`.
+pub fn transcript_exists(projects: &Path, session_id: &str) -> bool {
+    is_session_id(session_id) && fs::read_dir(projects).into_iter().flatten().flatten().any(|p| p.path().join(format!("{session_id}.jsonl")).is_file())
+}
+
 /// Claude's `projects` folder: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`.
 pub fn projects_root() -> Option<PathBuf> {
     match std::env::var_os("CLAUDE_CONFIG_DIR") {
@@ -327,6 +345,11 @@ fn store(item_dir: &Path, frozen: &[Record]) {
         Some(f) if r.usage.is_none() => f.clone(),
         _ => r,
     }).collect();
+    write(item_dir, &records);
+}
+
+/// Rewrites the file atomically; the caller holds `WRITE`.
+fn write(item_dir: &Path, records: &[Record]) {
     let text: String = records.iter().map(|r| serde_json::to_string(r).expect("a record serializes") + "\n").collect();
     let temp = item_dir.join(format!("{FILE}.{}.tmp", std::process::id()));
     if fs::write(&temp, text).is_err() || fs::rename(&temp, item_dir.join(FILE)).is_err() {
@@ -460,6 +483,29 @@ mod tests {
         let records = read(dir.path());
         assert_eq!(records.len(), 2);
         assert!(records[0].usage.is_some() && records[1].usage.is_none());
+    }
+
+    #[test]
+    fn last_is_the_newest_line_and_reopen_clears_only_its_totals() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = |id| Record { usage: Some(BTreeMap::new()), ended: Some(200), ..record(id) };
+        append(dir.path(), &done(S1)).unwrap();
+        append(dir.path(), &done(S2)).unwrap();
+        assert_eq!(last(dir.path()).unwrap().session_id, S2);
+        reopen(dir.path(), S2);
+        let records = read(dir.path());
+        assert_eq!(records.len(), 2);
+        assert!(records[0].usage.is_some() && records[0].ended.is_some());
+        assert!(records[1].usage.is_none() && records[1].ended.is_none());
+        assert!(last(&dir.path().join("none")).is_none());
+    }
+
+    #[test]
+    fn a_transcript_is_found_in_any_project_and_never_by_a_non_uuid() {
+        let (_dir, projects, _item) = fixture(&[]);
+        assert!(transcript_exists(&projects, S1));
+        assert!(!transcript_exists(&projects, S2));
+        assert!(!transcript_exists(&projects, "../p/x"));
     }
 
     #[test]

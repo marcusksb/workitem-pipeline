@@ -55,12 +55,27 @@ impl Place<'_> {
 /// starts in the item folder with the workspace and every board's repo added. A workspace session
 /// starts in the workspace folder with every board's repo added.
 pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: &str, model_override: Option<&str>) -> Result<(), String> {
+    launch(state, session, workspace, scope, Some(prompt), model_override, None).await
+}
+
+/// Continues the conversation of `record` (decision 99) as the item's session: Claude, in the
+/// folder the run started in (its transcript is kept per folder), with the run's model and no
+/// prompt, since the human drives. The run is not appended again: its line is reopened, so the
+/// costs of the continued conversation stay on one line.
+pub async fn resume_item(state: &AppState, session: &str, workspace: &Workspace, place: &Place<'_>, record: &crate::runs::Record) -> Result<(), String> {
+    launch(state, session, workspace, Scope::Item(place), None, None, Some(record)).await
+}
+
+async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: Option<&str>, model_override: Option<&str>, resume: Option<&crate::runs::Record>) -> Result<(), String> {
     let mut env = vec![format!("WORKITEM_WORKSPACE={}", workspace.dir.display())];
     let mut dirs: Vec<PathBuf> = vec![];
     let mut model = None;
     let cwd = match scope {
         Scope::Item(place) => {
-            model = chosen_model(model_override, || stage_model(state, workspace, place));
+            model = match resume {
+                Some(record) => record.model.clone(),
+                None => chosen_model(model_override, || stage_model(state, workspace, place)),
+            };
             env.push(format!("WORKITEM={}", place.dir));
             env.push(format!("WORKITEM_FILE={}", place.file().display()));
             dirs.push(workspace.dir.clone());
@@ -89,7 +104,8 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
             workspace.dir.clone()
         }
     };
-    let agent = state.store.agent_for(workspace);
+    let cwd = resume.map_or(cwd, |record| PathBuf::from(&record.cwd));
+    let agent = Some(state.store.agent_for(workspace)).filter(|a| resume.is_none() || a.kind == AgentKind::Claude).unwrap_or(Agent { kind: AgentKind::Claude, command: None });
     let program = program(state, &agent)?;
     let (claude_settings, mcp): (OsString, _) = match &scope {
         Scope::Item(place) => (state.skills_dir.join("workitem-pipeline/hooks.json").into(), Some(Mcp::new(state, workspace, place.dir))),
@@ -103,6 +119,10 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
     }
     // A Claude item session gets the id of its run, so its transcript can be found (decision 95).
     let run = match &scope {
+        _ if resume.is_some() => {
+            args.extend(["--resume".into(), resume.map(|r| r.session_id.as_str()).unwrap_or_default().into()]);
+            None
+        }
         Scope::Item(place) if agent.kind == AgentKind::Claude => {
             let id = crate::plans::uuid();
             args.extend(["--session-id".into(), id.clone().into()]);
@@ -110,7 +130,13 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
         }
         _ => None,
     };
-    start(state, session, workspace, &cwd, &env, &program, &args, Some(prompt)).await?;
+    start(state, session, workspace, &cwd, &env, &program, &args, prompt).await?;
+    if let Some(record) = resume {
+        let _ = tmux::command(state.tmux_socket.as_deref()).args(["set-option", "-t", &format!("={session}:"), tmux::RUN_OPTION, &record.session_id]).output().await;
+        if let Scope::Item(place) = &scope {
+            crate::runs::reopen(&place.workspace.join(place.dir), &record.session_id);
+        }
+    }
     if let Some((folder, record)) = run {
         // Marks which run the session holds, so the Costs tab knows the live one.
         let _ = tmux::command(state.tmux_socket.as_deref()).args(["set-option", "-t", &format!("={session}:"), tmux::RUN_OPTION, &record.session_id]).output().await;
@@ -350,7 +376,7 @@ pub async fn spawn_plan(state: &AppState, session: &str, workspace: &Workspace, 
         _ => vec![],
     };
     args.extend(flags);
-    if agent.kind == AgentKind::Opencode && prompt.is_some() {
+    if agent.kind == AgentKind::Opencode {
         args.push("--prompt".into());
     }
     start(state, session, workspace, &workspace.dir, &env, &program, &args, prompt).await
