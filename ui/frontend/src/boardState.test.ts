@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, blockedKey, boardNames, byStage, columnsFor, isBlocked, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
+import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, blockedKey, boardNames, parseBoards, pickBoard, byStage, columnsFor, isBlocked, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -448,5 +448,35 @@ describe("newlyMatching", () => {
     const seen = new Set(["app/old"]);
     const items = [item({ dir: "old", issue_status_category: "done" }), item({ dir: "fresh", issue_status_category: "done" }), item({ dir: "open", issue_status_category: "indeterminate" })];
     expect(newlyMatching(seen, items, issueDone).map((i) => i.dir)).toEqual(["fresh"]);
+  });
+});
+
+describe("pickBoard", () => {
+  const boards = ["develop", "review"];
+
+  it("prefers the URL's board, then the remembered one, then the first", () => {
+    expect(pickBoard("review", "develop", boards)).toBe("review");
+    expect(pickBoard(undefined, "review", boards)).toBe("review");
+    expect(pickBoard("gone", "review", boards)).toBe("review");
+    expect(pickBoard(undefined, "gone", boards)).toBe("develop");
+    expect(pickBoard(undefined, undefined, boards)).toBe("develop");
+  });
+
+  it("has no board when there are none", () => {
+    expect(pickBoard("a", "b", [])).toBeUndefined();
+  });
+});
+
+describe("parseBoards", () => {
+  it("reads the stored boards per workspace", () => {
+    expect(parseBoards('{"w1":"b","w2":"c"}')).toEqual({ w1: "b", w2: "c" });
+  });
+
+  it("reads nothing, a corrupt value or a non-object as none and drops non-string entries", () => {
+    expect(parseBoards(null)).toEqual({});
+    expect(parseBoards("{oops")).toEqual({});
+    expect(parseBoards("[1]")).toEqual({});
+    expect(parseBoards("null")).toEqual({});
+    expect(parseBoards('{"w1":"b","w2":3}')).toEqual({ w1: "b" });
   });
 });

@@ -105,6 +105,22 @@ export function boardProblems(pipelines: Pipelines | undefined, workspaces: stri
   });
 }
 
+/** The board to show: the URL's if it exists, else the remembered one, else the first. */
+export function pickBoard(routeBoard: string | undefined, remembered: string | undefined, boards: string[]): string | undefined {
+  return [routeBoard, remembered].find((b) => b !== undefined && boards.includes(b)) ?? boards[0];
+}
+
+/** The remembered boards per workspace from their stored JSON; anything but an object of strings reads as none. */
+export function parseBoards(raw: string | null): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"));
+  } catch {
+    return {};
+  }
+}
+
 /** Board names of `workspaces`, by name. */
 export function boardNames(pipelines: Pipelines | undefined, workspaces: string[]): string[] {
   const names = new Set<string>();
