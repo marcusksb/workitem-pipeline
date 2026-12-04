@@ -110,7 +110,7 @@ pub fn append(item_dir: &Path, record: &Record) -> std::io::Result<()> {
     writeln!(file, "{}", serde_json::to_string(record).expect("a record serializes"))
 }
 
-fn read(item_dir: &Path) -> Vec<Record> {
+pub fn read(item_dir: &Path) -> Vec<Record> {
     let text = fs::read_to_string(item_dir.join(FILE)).unwrap_or_default();
     text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
 }
@@ -293,13 +293,15 @@ pub struct Report {
     pub total: Total,
 }
 
-/// The runs of an item, newest first. `live` is the session id of the run whose session is
-/// running. A run that is over and has no totals yet gets them from its transcript (none when
-/// it has no transcript any more), which are then stored in its line.
-pub fn report(item_dir: &Path, live: Option<&str>, projects: Option<&Path>, prices: &BTreeMap<String, Price>) -> Report {
+/// The runs of an item, newest first. `records` are the item's lines and `live` is the session
+/// id of the run whose session is running, looked up after `records` were read: a session is
+/// tagged with its run before the run is appended or reopened, so a run that is not live then is
+/// over. A run that is over and has no totals yet gets them from its transcript (none when it has
+/// no transcript any more), which are then stored in its line.
+pub fn report(item_dir: &Path, records: Vec<Record>, live: Option<&str>, projects: Option<&Path>, prices: &BTreeMap<String, Price>) -> Report {
     let mut frozen = vec![];
     let mut runs = vec![];
-    for record in read(item_dir) {
+    for record in records {
         let live = live == Some(record.session_id.as_str());
         let (usage, ended) = match (&record.usage, projects) {
             (Some(usage), _) => (usage.clone(), record.ended),
@@ -388,7 +390,7 @@ mod tests {
     fn a_message_spread_over_lines_counts_once_and_cache_writes_are_split() {
         let usage = r#"{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200},"cache_read_input_tokens":1000}"#;
         let (_dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", usage), assistant("m1", "claude-opus-5-5", usage)]);
-        let report = report(&item, None, Some(&projects), &BTreeMap::new());
+        let report = report(&item, read(&item), None, Some(&projects), &BTreeMap::new());
         let tokens = report.runs[0].total.tokens;
         assert_eq!(tokens, Tokens { input: 10, output: 20, cache_write_5m: 100, cache_write_1h: 200, cache_read: 1000 });
         // 10*4 + 20*20 + 100*5 + 200*8 + 1000*0.2 per million.
@@ -402,7 +404,7 @@ mod tests {
         let (dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", usage)]);
         fs::create_dir_all(projects.join(format!("p/{S1}/subagents"))).unwrap();
         fs::write(projects.join(format!("p/{S1}/subagents/agent-a.jsonl")), assistant("m2", "claude-haiku-5-5", usage)).unwrap();
-        let report = report(&item, None, Some(&projects), &BTreeMap::new());
+        let report = report(&item, read(&item), None, Some(&projects), &BTreeMap::new());
         assert_eq!(report.runs[0].models.len(), 2);
         assert_eq!(report.total.tokens.input, 2);
         drop(dir);
@@ -411,7 +413,7 @@ mod tests {
     #[test]
     fn an_unknown_model_has_tokens_and_no_cost() {
         let (_dir, projects, item) = fixture(&[assistant("m1", "gpt-x", r#"{"input_tokens":5,"output_tokens":5}"#)]);
-        let report = report(&item, None, Some(&projects), &BTreeMap::new());
+        let report = report(&item, read(&item), None, Some(&projects), &BTreeMap::new());
         assert_eq!(report.runs[0].models[0].cost, None);
         assert!(report.total.unpriced);
         assert_eq!(report.total.tokens.output, 5);
@@ -431,17 +433,17 @@ mod tests {
     #[test]
     fn a_finished_run_is_frozen_once_and_then_read_without_its_transcript() {
         let (_dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", r#"{"input_tokens":7,"output_tokens":3}"#)]);
-        assert!(report(&item, None, Some(&projects), &BTreeMap::new()).runs[0].ended.is_some());
+        assert!(report(&item, read(&item), None, Some(&projects), &BTreeMap::new()).runs[0].ended.is_some());
         assert!(fs::read_to_string(item.join(FILE)).unwrap().contains("\"usage\""));
         fs::remove_dir_all(&projects).unwrap();
-        let again = report(&item, None, Some(&projects), &BTreeMap::new());
+        let again = report(&item, read(&item), None, Some(&projects), &BTreeMap::new());
         assert_eq!(again.runs[0].total.tokens.input, 7);
     }
 
     #[test]
     fn a_live_run_is_computed_fresh_and_not_frozen() {
         let (_dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", r#"{"input_tokens":7}"#)]);
-        let report = report(&item, Some(S1), Some(&projects), &BTreeMap::new());
+        let report = report(&item, read(&item), Some(S1), Some(&projects), &BTreeMap::new());
         assert!(report.runs[0].live);
         assert_eq!(report.runs[0].ended, None);
         assert!(!fs::read_to_string(item.join(FILE)).unwrap().contains("\"usage\""));
@@ -451,7 +453,7 @@ mod tests {
     fn a_live_run_without_a_transcript_yet_stays_open() {
         let dir = tempfile::tempdir().unwrap();
         append(dir.path(), &record(S1)).unwrap();
-        let report = report(dir.path(), Some(S1), Some(&dir.path().join("none")), &BTreeMap::new());
+        let report = report(dir.path(), read(dir.path()), Some(S1), Some(&dir.path().join("none")), &BTreeMap::new());
         assert!(report.runs[0].live);
         assert!(!fs::read_to_string(dir.path().join(FILE)).unwrap().contains("\"usage\""));
     }
@@ -460,7 +462,7 @@ mod tests {
     fn an_over_run_without_a_transcript_is_closed_with_no_tokens() {
         let dir = tempfile::tempdir().unwrap();
         append(dir.path(), &record(S1)).unwrap();
-        let report = report(dir.path(), None, Some(&dir.path().join("none")), &BTreeMap::new());
+        let report = report(dir.path(), read(dir.path()), None, Some(&dir.path().join("none")), &BTreeMap::new());
         assert!(report.runs[0].models.is_empty());
         assert!(fs::read_to_string(dir.path().join(FILE)).unwrap().contains("\"usage\":{}"));
     }
@@ -469,7 +471,7 @@ mod tests {
     fn only_the_run_whose_id_the_session_carries_is_live() {
         let (_dir, projects, item) = fixture(&[assistant("m1", "claude-opus-5-5", r#"{"input_tokens":7}"#)]);
         append(&item, &record(S2)).unwrap();
-        let report = report(&item, Some(S1), Some(&projects), &BTreeMap::new());
+        let report = report(&item, read(&item), Some(S1), Some(&projects), &BTreeMap::new());
         assert_eq!(report.runs.iter().map(|r| (r.session_id.as_str(), r.live)).collect::<Vec<_>>(), [(S2, false), (S1, true)]);
     }
 

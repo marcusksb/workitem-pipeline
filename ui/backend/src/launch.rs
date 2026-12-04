@@ -130,16 +130,14 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
         }
         _ => None,
     };
-    start(state, session, workspace, &cwd, &env, &program, &args, prompt).await?;
-    if let Some(record) = resume {
-        let _ = tmux::command(state.tmux_socket.as_deref()).args(["set-option", "-t", &format!("={session}:"), tmux::RUN_OPTION, &record.session_id]).output().await;
-        if let Scope::Item(place) = &scope {
-            crate::runs::reopen(&place.workspace.join(place.dir), &record.session_id);
-        }
+    // The session carries its run's id from its creation, so the Costs tab never takes a run for
+    // ended while its session starts (decision 95).
+    let tag = resume.map(|r| r.session_id.as_str()).or(run.as_ref().map(|(_, r)| r.session_id.as_str()));
+    start(state, session, workspace, &cwd, &env, &program, &args, prompt, tag).await?;
+    if let (Some(record), Scope::Item(place)) = (resume, &scope) {
+        crate::runs::reopen(&place.workspace.join(place.dir), &record.session_id);
     }
     if let Some((folder, record)) = run {
-        // Marks which run the session holds, so the Costs tab knows the live one.
-        let _ = tmux::command(state.tmux_socket.as_deref()).args(["set-option", "-t", &format!("={session}:"), tmux::RUN_OPTION, &record.session_id]).output().await;
         if let Err(e) = crate::runs::append(&folder, &record) {
             eprintln!("workitem-ui: {}: {e}", folder.join("runs.jsonl").display());
         }
@@ -376,10 +374,10 @@ pub async fn spawn_plan(state: &AppState, session: &str, workspace: &Workspace, 
         _ => vec![],
     };
     args.extend(flags);
-    if agent.kind == AgentKind::Opencode {
+    if agent.kind == AgentKind::Opencode && prompt.is_some() {
         args.push("--prompt".into());
     }
-    start(state, session, workspace, &workspace.dir, &env, &program, &args, prompt).await
+    start(state, session, workspace, &workspace.dir, &env, &program, &args, prompt, None).await
 }
 
 /// Inline `--settings` of a planning session: the helper and file edits run without asking, and
@@ -433,7 +431,7 @@ fn shell_quote(text: &str) -> String {
 /// workspace's GitHub token (decision 67) goes the same way into `GH_TOKEN`, so it is never in
 /// an argv; a workspace whose account cannot be read starts nothing.
 #[allow(clippy::too_many_arguments)]
-async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, env: &[String], program: &OsString, args: &[OsString], prompt: Option<&str>) -> Result<(), String> {
+async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, env: &[String], program: &OsString, args: &[OsString], prompt: Option<&str>, run: Option<&str>) -> Result<(), String> {
     let token = crate::github::token(state, workspace).await?;
     let existing = tmux::sessions(state.tmux_socket.as_deref()).await;
     if let Some(other) = existing.iter().find(|s| s.name == session) {
@@ -466,6 +464,9 @@ async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Pat
     // Without a target, tmux tags the session of `$TMUX_PANE` when the backend runs inside tmux.
     // Not `={session}`: in the same command list that is resolved before the session exists.
     command.args([";", "set-option", "-t", session, tmux::WORKSPACE_OPTION]).arg(&workspace.dir);
+    if let Some(id) = run {
+        command.args([";", "set-option", "-t", session, tmux::RUN_OPTION, id]);
+    }
     let output = command.output().await.map_err(|e| format!("cannot run tmux: {e}"));
     let failed = match &output {
         Ok(output) if output.status.success() => None,
