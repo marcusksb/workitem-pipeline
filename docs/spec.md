@@ -11,7 +11,7 @@ The workitem files are the source of truth; tmux only tells whether a session is
 
 ## Files
 
-The root is `~/.workload/` (`WORKLOAD_HOME`). It holds `config.toml` (token, port, default `agent`, `[prices."<model id prefix>"]` overrides of the bundled model prices with `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read` in USD per million tokens (95); mode 0600), `paused.json`, `watch.json`, `mcp/` and `workspaces/<name>/`. On start, when `WORKLOAD_HOME` is unset, `~/.workload` is missing and `~/.workitems-pipeline` exists, the backend renames the old folder once (99). Every folder in `workspaces/` named `[A-Za-z0-9_-]+` is a workspace (44). A workspace is personal (not in git; repo paths are absolute) and holds:
+The root is `~/.workload/` (`WORKLOAD_HOME`). It holds `config.toml` (token, port, default `agent`, `[prices."<model id prefix>"]` overrides of the bundled model prices with `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read` in USD per million tokens (95); mode 0600), `paused.json`, `watch.json`, `mcp/` and `workspaces/<name>/`. On start, when `WORKLOAD_HOME` is unset, `~/.workload` is missing and `~/.workitems-pipeline` exists, the backend renames the old folder once (100). Every folder in `workspaces/` named `[A-Za-z0-9_-]+` is a workspace (44). A workspace is personal (not in git; repo paths are absolute) and holds:
 
 - `<dir>/workitem.md`: one item per folder, flat. The folder may hold other files (shown in the Files tab) `questions.json` (61) and `runs.jsonl` (95): one JSON line per Claude item session, written at launch with `session_id`, `started` (Unix seconds), `stage`, `model`, `cwd`, and once the session is over the `usage` (tokens per model) and `ended` read from its transcript. It goes with the item.
 - `boards/<board>.json`, plus `boards/<board>/{skills/,watch/,learnings.md}`.
@@ -106,7 +106,7 @@ One workspace in view. The sidebar has the workspace switcher, Search ⌘K, boar
 - **Remove** stops the session, removes the worktree (`--force`; uncommitted changes go with it) and deletes the folder; branch and PR stay. A final column's *Clear* removes in bulk.
 - **Alerts:** a toast, beep and browser notification when an item becomes blocked (not for the item open while the page has focus); toasts also for an item done and a PR approved (43).
 - **Theme:** follows the OS until the top bar's last button switches light/dark; the choice is kept per browser (89).
-- **URL:** `#<workspace>/<dir>[/<tab>]?board=<name>`, `#?workspace=<w>&board=<b>`, `?plan=<workspace>/<id>`.
+- **URL:** `#<workspace>/<dir>[/<tab>]?board=<name>`, `#?workspace=<w>&board=<b>`, `?plan=<workspace>/<id>`. With no `board=` (or an unknown one) the board last shown in that workspace is opened, else the first; it is kept per browser in `localStorage["workload.boards"]`.
 
 ## Backend
 
