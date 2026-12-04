@@ -309,7 +309,7 @@ pub async fn start_session(
     launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Human).await
 }
 
-/// Continues the conversation of the item's last recorded run (decision 99) in the item's
+/// Continues the conversation of the item's last recorded run (decision 100) in the item's
 /// session, for the terminal tab. Only a run of the stage the item is in resumes, since an
 /// earlier stage's conversation carries that stage's instructions.
 /// The run the panel offered to resume.

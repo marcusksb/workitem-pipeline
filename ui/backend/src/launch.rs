@@ -58,7 +58,7 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
     launch(state, session, workspace, scope, Some(prompt), model_override, None).await
 }
 
-/// Continues the conversation of `record` (decision 99) as the item's session: Claude, in the
+/// Continues the conversation of `record` (decision 100) as the item's session: Claude, in the
 /// folder the run started in (its transcript is kept per folder), with the run's model and no
 /// prompt, since the human drives. The run is not appended again: its line is reopened, so the
 /// costs of the continued conversation stay on one line.
