@@ -106,7 +106,7 @@ One workspace in view. The sidebar has the workspace switcher, Search ⌘K, boar
 - **Remove** stops the session, removes the worktree (`--force`; uncommitted changes go with it) and deletes the folder; branch and PR stay. A final column's *Clear* removes in bulk.
 - **Alerts:** a toast, beep and browser notification when an item becomes blocked (not for the item open while the page has focus); toasts also for an item done and a PR approved (43).
 - **Theme:** follows the OS until the top bar's last button switches light/dark; the choice is kept per browser (89).
-- **URL:** `#<workspace>/<dir>[/<tab>]?board=<name>`, `#?workspace=<w>&board=<b>`, `?plan=<workspace>/<id>`.
+- **URL:** `#<workspace>/<dir>[/<tab>]?board=<name>`, `#?workspace=<w>&board=<b>`, `?plan=<workspace>/<id>`. With no `board=` (or an unknown one) the board last shown in that workspace is opened, else the first; it is kept per browser in `localStorage["workload.boards"]`.
 
 ## Backend
 

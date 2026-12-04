@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useReducer, useRef, useState } from "react";
 import { api } from "./api";
 import { Board } from "./Board";
-import { Action, boardNames, itemKey, shownBoard } from "./boardState";
+import { Action, boardNames, itemKey, parseBoards, pickBoard, shownBoard } from "./boardState";
 import { DetailPanel } from "./DetailPanel";
 import { ActivityToasts } from "./ActivityToasts";
 import { Login } from "./Login";
@@ -87,6 +87,16 @@ function storedView(): View {
   }
 }
 
+const BOARDS_KEY = "workload.boards";
+
+function storedBoards(): Record<string, string> {
+  try {
+    return parseBoards(localStorage.getItem(BOARDS_KEY));
+  } catch {
+    return {};
+  }
+}
+
 function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [route, setRoute] = useState<Route>(readRoute);
   // One snapshot of everything the board shows, so its parts never disagree.
@@ -167,7 +177,16 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const error = state.error;
   const inView = workspace ? [workspace] : [];
   const boardsInView = boardNames(pipelines, inView);
-  const activeBoard = route.board && boardsInView.includes(route.board) ? route.board : boardsInView[0];
+  const activeBoard = pickBoard(route.board, workspace ? storedBoards()[workspace] : undefined, boardsInView);
+  // The board on screen is the one this workspace opens on next time.
+  useEffect(() => {
+    if (!workspace || !activeBoard) return;
+    try {
+      localStorage.setItem(BOARDS_KEY, JSON.stringify({ ...storedBoards(), [workspace]: activeBoard }));
+    } catch {
+      // the choice just is not remembered
+    }
+  }, [workspace, activeBoard]);
   /** Opens an item in its workspace, switching to its board only when another one is on screen
    * and its parent is not on this one (children are shown under their parent too). */
   const open = (item: Item, tab?: Tab) => {
