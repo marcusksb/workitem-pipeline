@@ -171,7 +171,8 @@ struct Cached {
     usage: Usage,
 }
 
-static LIVE: LazyLock<Mutex<HashMap<String, Cached>>> = LazyLock::new(Default::default);
+/// Keyed by the projects folder too, so two roots (tests in parallel) never share an entry.
+static LIVE: LazyLock<Mutex<HashMap<(PathBuf, String), Cached>>> = LazyLock::new(Default::default);
 
 fn stamps(files: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     files.iter().map(|f| {
@@ -186,10 +187,11 @@ fn transcript_usage(projects: &Path, session_id: &str, live: bool) -> Option<Usa
     if !is_session_id(session_id) {
         return None;
     }
+    let key = (projects.to_path_buf(), session_id.to_string());
     let mut cache = LIVE.lock().unwrap_or_else(|e| e.into_inner());
     if !live {
-        cache.remove(session_id);
-    } else if let Some(cached) = cache.get(session_id) {
+        cache.remove(&key);
+    } else if let Some(cached) = cache.get(&key) {
         let files: Vec<PathBuf> = cached.projects.iter().flat_map(|p| files_in(p, session_id)).collect();
         if stamps(&files) == cached.stamps {
             return Some(cached.usage.clone());
@@ -210,7 +212,7 @@ fn transcript_usage(projects: &Path, session_id: &str, live: bool) -> Option<Usa
     let stamps = stamps(&files);
     let usage = parse(&files);
     if live {
-        cache.insert(session_id.to_string(), Cached { projects: found, stamps, usage: usage.clone() });
+        cache.insert(key, Cached { projects: found, stamps, usage: usage.clone() });
     }
     Some(usage)
 }

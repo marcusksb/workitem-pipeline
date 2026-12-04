@@ -14,6 +14,8 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
 
   // The newest run is what Resume continues; only an item without a session can resume.
   const [last, setLast] = useState<Run>();
+  // Bumped after each resume attempt: a refused one may mean a newer run to offer.
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     setLast(undefined);
     if (item.session) return;
@@ -22,7 +24,7 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
     return () => {
       stale = true;
     };
-  }, [item.workspace, item.dir, item.stage, item.session]);
+  }, [item.workspace, item.dir, item.stage, item.session, reload]);
 
   const canStart = item.approved && item.develops && !item.session && !isBlocked(item);
 
@@ -41,7 +43,7 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
         </Button>
       )}
       {last && !item.session && (
-        <Button disabled={busy} title={`Continue the conversation started ${new Date(last.started * 1000).toLocaleString()}`} onClick={() => run("Resume session", () => api.resumeSession(item))}>
+        <Button disabled={busy} title={`Continue the conversation started ${new Date(last.started * 1000).toLocaleString()}`} onClick={() => run("Resume session", () => api.resumeSession(item, last.session_id).finally(() => setReload((n) => n + 1)))}>
           <IconHistory />
           Resume last session
         </Button>

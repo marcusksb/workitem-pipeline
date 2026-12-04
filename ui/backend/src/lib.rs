@@ -59,6 +59,8 @@ pub struct AppState {
     pub tokens: std::sync::Mutex<HashMap<String, (std::time::Instant, String)>>,
     /// Where the `bkt` binary is; Bitbucket Cloud runs through it (`watch.rs`, `review.rs`).
     pub bkt: String,
+    /// Claude's `projects` folder, where the transcripts of runs are (`runs.rs`).
+    pub claude_projects: Option<PathBuf>,
 }
 
 impl AppState {
@@ -84,6 +86,7 @@ impl AppState {
             ask_wait: std::time::Duration::from_secs(240),
             account_errors: Default::default(),
             tokens: Default::default(),
+            claude_projects: runs::projects_root(),
             store,
         }
     }

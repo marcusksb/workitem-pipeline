@@ -149,6 +149,7 @@ fn world() -> World {
     state.gh = gh.display().to_string();
     state.bkt = bkt.display().to_string();
     state.ask_wait = std::time::Duration::from_millis(1500);
+    state.claude_projects = Some(dir.path().join("claude-config/projects"));
     let board = workitem_ui::pipeline::NewBoard { name: "default", repo: repo.to_str().unwrap(), issue_project: "", reviewers: "" };
     state.add_board(&state.store.workspace("app").unwrap(), &board).unwrap();
     let state = Arc::new(state);
@@ -1114,11 +1115,10 @@ const RESUMED: &str = "33333333-3333-4333-8333-333333333333";
 #[tokio::test]
 async fn resuming_continues_the_last_run_in_its_folder_and_keeps_one_line() {
     let w = world();
-    // Where `runs::projects_root` looks for transcripts; only this test sets it.
-    let config = w.dir.path().join("claude-config");
-    std::env::set_var("CLAUDE_CONFIG_DIR", &config);
+    let projects = w.state.claude_projects.clone().unwrap();
     let dir = "T-43-resume";
     let resume = format!("/api/workitems/app/{dir}/resume");
+    let offered = format!(r#"{{"session_id":"{RESUMED}"}}"#);
     write_item(&w.ws, dir, "in_development", "");
     let runs = w.ws.join(dir).join("runs.jsonl");
     let line = |stage: &str, cwd: &Path| {
@@ -1126,25 +1126,28 @@ async fn resuming_continues_the_last_run_in_its_folder_and_keeps_one_line() {
         format!("{{\"session_id\":\"{RESUMED}\",\"started\":100,\"stage\":\"{stage}\",\"model\":\"opus\",\"cwd\":{cwd},\"usage\":{{}},\"ended\":200}}\n")
     };
 
-    let (status, body) = post(&w, &resume, "").await;
+    let (status, body) = post(&w, &resume, &offered).await;
     assert_eq!((status, body.as_str()), (StatusCode::CONFLICT, r#"{"error":"no recorded Claude session to resume"}"#));
     fs::write(&runs, line("analyze", &w.repo)).unwrap();
-    let (status, body) = post(&w, &resume, "").await;
+    let (status, body) = post(&w, &resume, &offered).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("ran in stage analyze"), "{body}");
     fs::write(&runs, line("in_development", &w.dir.path().join("gone"))).unwrap();
-    let (status, body) = post(&w, &resume, "").await;
+    let (status, body) = post(&w, &resume, &offered).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("no longer exists"), "{body}");
     fs::write(&runs, line("in_development", &w.repo)).unwrap();
-    let (status, body) = post(&w, &resume, "").await;
+    let (status, body) = post(&w, &resume, &offered).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains("transcript"), "{body}");
     assert_eq!(field(&w.ws, dir, "agent_status"), "ok", "a refused resume leaves the status alone");
 
-    fs::create_dir_all(config.join("projects/p")).unwrap();
-    fs::write(config.join(format!("projects/p/{RESUMED}.jsonl")), "").unwrap();
-    let (status, body) = post(&w, &resume, "").await;
+    fs::create_dir_all(projects.join("p")).unwrap();
+    fs::write(projects.join(format!("p/{RESUMED}.jsonl")), "").unwrap();
+    let (status, body) = post(&w, &resume, r#"{"session_id":"44444444-4444-4444-8444-444444444444"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a session ran since the panel read the runs: {body}");
+    assert!(body.contains("another session ran since"), "{body}");
+    let (status, body) = post(&w, &resume, &offered).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     eventually("the session started", || w.tmux.has("wi-T-43-resume")).await;
     eventually("the agent ran", || args_log(&w).contains("argc=")).await;
@@ -1163,7 +1166,7 @@ async fn resuming_continues_the_last_run_in_its_folder_and_keeps_one_line() {
     let report: serde_json::Value = serde_json::from_str(&get(&w, &format!("/api/workitems/app/{dir}/runs")).await).unwrap();
     assert_eq!((report["runs"][0]["session_id"].as_str(), report["runs"][0]["live"].as_bool()), (Some(RESUMED), Some(true)));
 
-    let (status, _) = post(&w, &resume, "").await;
+    let (status, _) = post(&w, &resume, &offered).await;
     assert_eq!(status, StatusCode::CONFLICT, "the session is the lock");
 }
 

@@ -312,9 +312,16 @@ pub async fn start_session(
 /// Continues the conversation of the item's last recorded run (decision 99) in the item's
 /// session, for the terminal tab. Only a run of the stage the item is in resumes, since an
 /// earlier stage's conversation carries that stage's instructions.
+/// The run the panel offered to resume.
+#[derive(Deserialize)]
+pub struct Resume {
+    session_id: String,
+}
+
 pub async fn resume_session(
     State(state): State<Shared>,
     UrlPath((workspace, dir)): UrlPath<(String, String)>,
+    Json(Resume { session_id }): Json<Resume>,
 ) -> Result<(StatusCode, Json<Launched>)> {
     let (workspace, path, _) = find(&state, &workspace, &dir)?;
     let _busy = state.busy.lock().await;
@@ -324,13 +331,17 @@ pub async fn resume_session(
     // Read under the lock: the file may have changed since the panel showed the button.
     let (item, _) = workitem::read(&workspace, &dir).ok_or(ApiError::not_found("workitem"))?;
     let record = crate::runs::last(&workspace.dir.join(&dir)).ok_or_else(|| conflict("no recorded Claude session to resume"))?;
+    // A session may have run since the panel read the runs: resume only the one it named.
+    if record.session_id != session_id {
+        return Err(conflict("another session ran since; resume again to continue the newest one"));
+    }
     if record.stage != item.stage {
         return Err(conflict(format!("the last session ran in stage {}, the item is in {}", record.stage, item.stage)));
     }
     if !Path::new(&record.cwd).is_dir() {
         return Err(conflict(format!("{} no longer exists", record.cwd)));
     }
-    if !crate::runs::projects_root().is_some_and(|projects| crate::runs::transcript_exists(&projects, &record.session_id)) {
+    if !state.claude_projects.as_deref().is_some_and(|projects| crate::runs::transcript_exists(projects, &record.session_id)) {
         return Err(conflict("Claude no longer keeps the transcript of the last session"));
     }
     let repo = repo_of(&state, &workspace, &item)?;

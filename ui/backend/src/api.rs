@@ -422,8 +422,8 @@ pub async fn runs(
     let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
     // A session kept after its agent exited, or one of another agent, runs no recorded run.
     let live = tmux::session_for(&sessions, &workspace, &dir).filter(|s| !dead.contains(&s.name) && !s.run.is_empty()).map(|s| s.run.clone());
-    let (folder, prices) = (folder.to_path_buf(), state.store.prices());
-    let report = tokio::task::spawn_blocking(move || crate::runs::report(&folder, records, live.as_deref(), crate::runs::projects_root().as_deref(), &prices))
+    let (folder, prices, projects) = (folder.to_path_buf(), state.store.prices(), state.claude_projects.clone());
+    let report = tokio::task::spawn_blocking(move || crate::runs::report(&folder, records, live.as_deref(), projects.as_deref(), &prices))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(report))
