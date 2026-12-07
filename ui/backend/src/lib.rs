@@ -10,6 +10,7 @@ pub mod git;
 pub mod github;
 pub mod launch;
 pub mod locate;
+pub mod permissions;
 pub mod pipeline;
 pub mod questions;
 pub mod plans;
@@ -62,6 +63,8 @@ pub struct AppState {
     pub bkt: String,
     /// Claude's `projects` folder, where the transcripts of runs are (`runs.rs`).
     pub claude_projects: Option<PathBuf>,
+    /// Permission requests of chat sessions that wait for the human, by `permissions::key`.
+    pub pending: std::sync::Mutex<HashMap<String, Vec<permissions::Pending>>>,
 }
 
 impl AppState {
@@ -88,6 +91,7 @@ impl AppState {
             account_errors: Default::default(),
             tokens: Default::default(),
             claude_projects: runs::projects_root(),
+            pending: Default::default(),
             store,
         }
     }
@@ -131,6 +135,9 @@ pub fn router(state: Shared) -> Router {
         .route("/api/workitems/{workspace}/{dir}/action/{id}", post(actions::run_action))
         .route("/api/workitems/{workspace}/{dir}/remove", post(actions::remove))
         .route("/api/mcp/{workspace}/{dir}", post(questions::mcp).get(questions::mcp_stream))
+        .route("/api/mcp/{workspace}/plans/{id}", post(questions::plan_mcp).get(questions::mcp_stream))
+        .route("/api/workitems/{workspace}/{dir}/chat/permission", post(permissions::item_answer))
+        .route("/api/plans/{workspace}/{id}/chat/permission", post(permissions::plan_answer))
         .route("/api/workitems/{workspace}/{dir}/chat/message", post(chat::item_message))
         .route("/api/workitems/{workspace}/{dir}/chat/interrupt", post(chat::item_interrupt))
         .route("/api/plans/{workspace}/{id}/chat/message", post(chat::plan_message))

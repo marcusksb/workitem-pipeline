@@ -111,10 +111,10 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
     // Create and board-fix sessions stay in the terminal.
     let chat_mode = matches!(scope, Scope::Item(_)) && headless(workspace, agent.kind);
     let (claude_settings, mcp): (OsString, _) = match &scope {
-        Scope::Item(place) => (item_settings(state, chat_mode)?, Some(Mcp::new(state, workspace, place.dir))),
+        Scope::Item(place) => (item_settings(state, chat_mode)?, Some(Mcp::new(state, workspace, place.dir, chat_mode))),
         Scope::Workspace => (create_settings(state).into(), None),
     };
-    let launch = Launch { dirs: &dirs, claude_settings, model: model.as_deref(), mcp: mcp.as_ref(), plan: false };
+    let launch = Launch { dirs: &dirs, claude_settings, model: model.as_deref(), mcp: mcp.as_ref(), plan: false, chat: chat_mode };
     let mut args = agent_args(state, agent.kind, &launch, &mut env)?;
     if agent.kind == AgentKind::Opencode {
         // The prompt follows as the flag's value.
@@ -173,6 +173,8 @@ struct Launch<'a> {
     mcp: Option<&'a Mcp>,
     /// A planning session: opencode asks before shell commands, as Claude does there.
     plan: bool,
+    /// A headless Claude session: its permission prompts go to the `permission` tool of `mcp` (decision 106).
+    chat: bool,
 }
 
 /// Maps a session's folders, settings, model and MCP server to `kind`'s arguments, before the
@@ -186,6 +188,9 @@ fn agent_args(state: &AppState, kind: AgentKind, launch: &Launch, env: &mut Vec<
                 args.extend(["--mcp-config".into(), mcp.claude_config(state)?.into()]);
             }
             args.extend(["--settings".into(), launch.claude_settings.clone()]);
+            if launch.chat {
+                args.extend(["--permission-prompt-tool".into(), format!("mcp__{}__permission", crate::questions::SERVER).into()]);
+            }
         }
         AgentKind::Opencode => env.push(format!("OPENCODE_CONFIG_CONTENT={}", opencode_config(state, launch)?)),
         AgentKind::Pi | AgentKind::Omp => {
@@ -296,8 +301,15 @@ struct Mcp {
 }
 
 impl Mcp {
-    fn new(state: &AppState, workspace: &Workspace, dir: &str) -> Mcp {
-        Mcp { url: format!("http://127.0.0.1:{}/api/mcp/{}/{dir}", state.port, workspace.name), name: format!("{}--{dir}", workspace.name) }
+    /// A chat item session's URL says so, which gives it the `permission` tool.
+    fn new(state: &AppState, workspace: &Workspace, dir: &str, chat: bool) -> Mcp {
+        let mode = if chat { "?chat=true" } else { "" };
+        Mcp { url: format!("http://127.0.0.1:{}/api/mcp/{}/{dir}{mode}", state.port, workspace.name), name: format!("{}--{dir}", workspace.name) }
+    }
+
+    /// The endpoint of a chat planning session, which serves only `permission`.
+    fn plan(state: &AppState, workspace: &Workspace, id: &str) -> Mcp {
+        Mcp { url: format!("http://127.0.0.1:{}/api/mcp/{}/plans/{id}", state.port, workspace.name), name: format!("{}--plan-{id}", workspace.name) }
     }
 
     /// Claude's `--mcp-config` file, which the pi and omp glue read too.
@@ -373,7 +385,8 @@ pub async fn spawn_plan(state: &AppState, session: &str, workspace: &Workspace, 
     let program = program(state, agent)?;
     let dirs = state.repos(workspace);
     let chat_mode = headless(workspace, agent.kind);
-    let launch = Launch { dirs: &dirs, claude_settings: plan_settings(state, chat_mode).into(), model: None, mcp: None, plan: true };
+    let mcp = chat_mode.then(|| Mcp::plan(state, workspace, plan_id(record)));
+    let launch = Launch { dirs: &dirs, claude_settings: plan_settings(state, chat_mode).into(), model: None, mcp: mcp.as_ref(), plan: true, chat: chat_mode };
     let mut args = agent_args(state, agent.kind, &launch, &mut env)?;
     if chat_mode {
         args.extend(CHAT_FLAGS.map(OsString::from));

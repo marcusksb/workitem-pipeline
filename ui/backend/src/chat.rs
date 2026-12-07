@@ -23,7 +23,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{api::ApiError, config::Workspace, plans, tmux, workitem, AppState, Shared};
+use crate::{api::ApiError, config::Workspace, permissions, plans, tmux, workitem, AppState, Shared};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
@@ -100,18 +100,18 @@ fn interrupt_line() -> String {
 }
 
 /// What a route addresses: an item or a planning session.
-enum Target {
+pub enum Target {
     Item(String),
     Plan(String),
 }
 
-struct Resolved {
+pub(crate) struct Resolved {
     session: String,
     dir: PathBuf,
 }
 
 impl Target {
-    fn resolve(&self, workspace: &Workspace) -> Result<Resolved> {
+    pub(crate) fn resolve(&self, workspace: &Workspace) -> Result<Resolved> {
         match self {
             Target::Item(dir) => {
                 workitem::read(workspace, dir).ok_or(ApiError::not_found("workitem"))?;
@@ -207,11 +207,13 @@ pub async fn plan_interrupt(State(state): State<Shared>, UrlPath((workspace, id)
     send(&state, &workspace, Target::Plan(id), || Ok(interrupt_line())).await
 }
 
-async fn stream(upgrade: WebSocketUpgrade, state: &AppState, workspace: &str, target: Target) -> Result<Response> {
+async fn stream(upgrade: WebSocketUpgrade, state: &Shared, workspace: &str, target: Target) -> Result<Response> {
     let workspace = workspace_of(state, workspace)?;
+    let key = permissions::key(&workspace.name, &target);
     let resolved = target.resolve(&workspace)?;
     let chat = shown(state, &workspace, &resolved).await.ok_or(ApiError::not_found("chat"))?;
-    Ok(upgrade.on_upgrade(move |socket| follow(socket, chat.output())))
+    let state = state.clone();
+    Ok(upgrade.on_upgrade(move |socket| follow(socket, chat.output(), state, key)))
 }
 
 pub async fn item_stream(upgrade: WebSocketUpgrade, State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>) -> Result<Response> {
@@ -232,14 +234,25 @@ fn read_from(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// Sends every line of the output file as a text frame, from its start, then each line as it is
-/// appended. Only whole lines are sent: Claude's write may be caught half done.
-async fn follow(mut socket: WebSocket, path: PathBuf) {
+/// appended. Only whole lines are sent: Claude's write may be caught half done. The pending
+/// permission requests of the conversation (`key`) go out as a `permission` frame whenever they
+/// change, and on connect when there are any (decision 106).
+async fn follow(mut socket: WebSocket, path: PathBuf, state: Shared, key: String) {
+    let mut sent = vec![];
     let mut offset = 0u64;
     let mut pending: Vec<u8> = vec![];
     let mut tick = tokio::time::interval(Duration::from_millis(150));
     loop {
         tokio::select! {
             _ = tick.tick() => {
+                let requests = permissions::requests(&state, &key);
+                if requests != sent {
+                    let frame = json!({ "type": "permission", "requests": requests }).to_string();
+                    if socket.send(Message::Text(frame.into())).await.is_err() {
+                        return;
+                    }
+                    sent = requests;
+                }
                 let at = offset;
                 let file = path.clone();
                 let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || read_from(&file, at)).await else { continue };

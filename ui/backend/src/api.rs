@@ -353,6 +353,8 @@ pub struct Item {
     branch: Option<String>,
     /// Commits in the item's worktree that no remote has; `None` when it has no worktree.
     unpushed: Option<u32>,
+    /// A chat session of the item waits for the human to answer a permission request.
+    permission_pending: bool,
 }
 
 /// The worktrees git knows for each repo, keyed by repo.
@@ -394,7 +396,8 @@ async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Ses
             let worktrees = &worktrees;
             futures_util::future::join_all(items.into_iter().map(|(item, session, roles, repo)| async move {
                 let (branch, unpushed) = branch_of(repo.as_deref(), &item, worktrees).await;
-                Item { item, session, roles, branch, unpushed }
+                let permission_pending = crate::permissions::pending(state, &item.workspace, &item.dir);
+                Item { item, session, roles, branch, unpushed, permission_pending }
             }))
             .await
         }
@@ -442,7 +445,7 @@ pub async fn item(
     let roles = roles_of(board.as_ref(), &item);
     let repo = board.and_then(|b| b.repo);
     let (branch, unpushed) = branch_of(repo.as_deref(), &item, &worktrees_of(repo.clone()).await).await;
-    Ok(Json(Detail { item: Item { item, session, roles, branch, unpushed }, content }))
+    Ok(Json(Detail { item: Item { permission_pending: crate::permissions::pending(&state, &item.workspace, &item.dir), item, session, roles, branch, unpushed }, content }))
 }
 
 /// The PR description and comments of a workitem, read live through `workitem-pr`.
