@@ -141,7 +141,8 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   /** Navigates to a route, leaving a history entry so Back and Forward walk items and tabs. */
   const navigate = (next: Route) => {
-    const hash = routeHash({ workspace, board: route.board, needsInput: route.needsInput, ...next });
+    // The computed flag, not the URL's: a workspace without boards has no Needs input page to keep.
+    const hash = routeHash({ workspace, board: route.board, needsInput: needsInput || undefined, ...next });
     if (hash !== location.hash) {
       history.pushState(null, "", hash || location.pathname + location.search);
     }
@@ -194,7 +195,8 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
     }
   }, [workspace, pickedBoard]);
   /** Opens an item in its workspace, switching to its board only when another one is on screen
-   * and its parent is not on this one (children are shown under their parent too). */
+   * and its parent is not on this one (children are shown under their parent too). The Needs input
+   * page stays for any item of the current workspace. */
   const open = (item: Item, tab?: Tab) => {
     const board = shownBoard(item, pipelines);
     const underParent = shown.some((p) => p.dir === item.parent && shownBoard(p, pipelines) === activeBoard);
@@ -233,7 +235,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
         onWorkspace={(name) => navigate({ workspace: name, board: undefined, needsInput: undefined })}
         onBoard={(board) => navigate({ board, needsInput: undefined })}
         needsInput={needsInput}
-        onNeedsInput={() => navigate({ needsInput: true })}
+        onNeedsInput={() => navigate({ board: undefined, needsInput: true })}
         onChanged={reload}
       >
         <Plans
