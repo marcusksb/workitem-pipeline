@@ -428,7 +428,8 @@ fn plan_id(record: &Path) -> &str {
 /// Inline `--settings` of a planning session: the helper and file edits run without asking, and
 /// the guard hook refuses every edit outside the workspace folder. `workitem-notify` sets the
 /// record `waiting` on a prompt; a typed prompt or a tool run (an approved permission prompt
-/// submits nothing) sets it back to `working`.
+/// submits nothing) sets it back to `working`. A chat session has no tool-run hook: its permission
+/// requests set and lift `waiting` themselves, and a parallel tool's end must not lift it early.
 fn plan_settings(state: &AppState, chat: bool) -> String {
     let script = |name: &str| bin_script(state, name);
     let mut settings = json!({
@@ -441,6 +442,7 @@ fn plan_settings(state: &AppState, chat: bool) -> String {
         }
     });
     if chat {
+        settings["hooks"].as_object_mut().expect("an object").remove("PostToolUse");
         add_turn_end_hook(state, &mut settings);
     }
     settings.to_string()

@@ -27,6 +27,9 @@ use crate::{api::ApiError, config::Workspace, permissions, plans, tmux, workitem
 
 type Result<T> = std::result::Result<T, ApiError>;
 
+/// What the turn-end hook sets an item to between turns: idle until the human writes.
+pub const WAITING_FOR_INPUT: &str = "blocked: waiting for input";
+
 /// The folder of an item's chat files.
 pub fn item_dir(workspace: &Path, dir: &str) -> PathBuf {
     workspace.join(dir).join("chat")
@@ -193,8 +196,13 @@ fn message_line(body: Text) -> Result<String> {
     Ok(user_line(&body.text))
 }
 
+/// A message starts a turn, so an item the turn-end hook left waiting for input is `working` again.
 pub async fn item_message(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>, Json(body): Json<Text>) -> Result<StatusCode> {
-    send(&state, &workspace, Target::Item(dir), || message_line(body)).await
+    let status = send(&state, &workspace, Target::Item(dir.clone()), || message_line(body)).await?;
+    if let Some(path) = workspace_of(&state, &workspace).ok().and_then(|ws| workitem::path(&ws, &dir)) {
+        let _ = workitem::set_field_if(&path, "agent_status", "working", |s| s == WAITING_FOR_INPUT);
+    }
+    Ok(status)
 }
 
 pub async fn item_interrupt(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>) -> Result<StatusCode> {

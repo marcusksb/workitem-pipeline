@@ -1454,9 +1454,14 @@ async fn review_forgets_the_conflict_head_while_the_fixer_is_blocked() {
 
 /// What clearing a block in the UI leaves behind once the session is gone.
 fn set_ok(ws: &Path, dir: &str) {
+    set_status(ws, dir, "ok");
+}
+
+fn set_status(ws: &Path, dir: &str, status: &str) {
     let file = ws.join(dir).join("workitem.md");
     let text = fs::read_to_string(&file).unwrap();
-    let text = text.lines().map(|l| if l.starts_with("agent_status:") { "agent_status: ok" } else { l }).collect::<Vec<_>>().join("\n");
+    let line = format!("agent_status: {status}");
+    let text = text.lines().map(|l| if l.starts_with("agent_status:") { line.as_str() } else { l }).collect::<Vec<_>>().join("\n");
     fs::write(&file, text + "\n").unwrap();
 }
 
@@ -2978,9 +2983,12 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     let items = state(&w, "items").await;
     assert!(items.contains(r#""chat":true"#), "the item says its session is a chat: {items}");
 
-    // A message and an interrupt are appended to the input and echoed by the stub.
+    // A message and an interrupt are appended to the input and echoed by the stub. The message
+    // starts a turn, so the item the turn-end hook left waiting for input is working again.
+    set_status(&w.ws, dir, "blocked: waiting for input");
     let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"second \"one\""}"#).await;
     assert_eq!((status, body.as_str()), (StatusCode::NO_CONTENT, ""));
+    assert_eq!(field(&w.ws, dir, "agent_status"), "working");
     let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"  "}"#).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/interrupt"), "").await;
@@ -3035,6 +3043,8 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"late"}"#).await;
     assert_eq!(status, StatusCode::CONFLICT, "a dead session takes no messages");
     assert!(!state(&w, "items").await.contains(r#""chat":true"#), "a dead session shows no chat");
+    // Dead between turns, it waits for input it can never get: reaped although blocked.
+    set_status(&w.ws, dir, "blocked: waiting for input");
     settle(&w).await;
     assert!(!w.tmux.has(&format!("wi-{dir}")), "the dispatcher reaped it");
     assert_eq!(field(&w.ws, dir, "agent_status"), "ok");
@@ -3180,6 +3190,52 @@ async fn a_request_whose_client_went_away_does_not_keep_the_item_blocked() {
     waiting_requests(&w, "app/T-92-perm", 1).await;
     call.abort();
     eventually("the request is dropped and the block lifted", || workitem_ui::permissions::requests(&w.state, "app/T-92-perm").is_empty() && ["working", "ok"].contains(&status_of(&w, "T-92-perm").as_str())).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_request_lifts_the_block_and_the_earlier_status_comes_back() {
+    let w = world();
+    write_item(&w.ws, "T-94-perm", "in_development", "");
+    fs::write(w.ws.join("T-94-perm/workitem.md"), fs::read_to_string(w.ws.join("T-94-perm/workitem.md")).unwrap().replace("agent_status: ok", "agent_status: waiting: CI")).unwrap();
+    let call = ask_permission(&w, "/api/mcp/app/T-94-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "gh run watch" } }));
+    waiting_requests(&w, "app/T-94-perm", 1).await;
+    assert_eq!(status_of(&w, "T-94-perm"), "blocked: permission: Bash gh run watch");
+    let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2 } });
+    assert_eq!(mcp_at(&w, "/api/mcp/app/T-94-perm?chat=true", cancel).await.0, StatusCode::ACCEPTED);
+    assert_eq!(waiting_requests(&w, "app/T-94-perm", 1).await.len(), 1, "another call's id cancels nothing");
+    let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } });
+    assert_eq!(mcp_at(&w, "/api/mcp/app/T-94-perm?chat=true", cancel).await.0, StatusCode::ACCEPTED);
+    let (_, error) = call.await.unwrap();
+    assert!(error, "the cancelled call ends");
+    assert!(workitem_ui::permissions::requests(&w.state, "app/T-94-perm").is_empty());
+    assert_eq!(status_of(&w, "T-94-perm"), "waiting: CI", "the status the request replaced");
+}
+
+#[tokio::test]
+async fn while_requests_remain_the_status_names_one_that_waits() {
+    let w = world();
+    write_item(&w.ws, "T-95-perm", "in_development", "");
+    let first = ask_permission(&w, "/api/mcp/app/T-95-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "rm x" } }));
+    waiting_requests(&w, "app/T-95-perm", 1).await;
+    let second = ask_permission(&w, "/api/mcp/app/T-95-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
+    let ids = waiting_requests(&w, "app/T-95-perm", 2).await;
+    assert_eq!(status_of(&w, "T-95-perm"), "blocked: permission: Bash ls");
+    let uri = "/api/workitems/app/T-95-perm/chat/permission";
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"allow"}}"#, ids[1])).await.0, StatusCode::NO_CONTENT);
+    second.await.unwrap();
+    assert_eq!(status_of(&w, "T-95-perm"), "blocked: permission: Bash rm x");
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"allow"}}"#, ids[0])).await.0, StatusCode::NO_CONTENT);
+    first.await.unwrap();
+    assert_eq!(status_of(&w, "T-95-perm"), "ok", "the status before the first request");
+}
+
+#[tokio::test]
+async fn a_permission_block_without_its_request_is_reaped() {
+    let w = world();
+    write_item(&w.ws, "T-96-perm", "ready_for_development", "");
+    fs::write(w.ws.join("T-96-perm/workitem.md"), fs::read_to_string(w.ws.join("T-96-perm/workitem.md")).unwrap().replace("agent_status: ok", "agent_status: blocked: permission: Bash ls")).unwrap();
+    settle(&w).await;
+    assert_eq!(status_of(&w, "T-96-perm"), "ok", "the backend restarted while it waited, and no session is left");
 }
 
 #[tokio::test]

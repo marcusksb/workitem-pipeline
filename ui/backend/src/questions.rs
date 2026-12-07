@@ -97,6 +97,15 @@ enum Caller<'a> {
     Plan(&'a str),
 }
 
+impl Caller<'_> {
+    fn target(&self) -> Target {
+        match self {
+            Caller::Item { dir, .. } => Target::Item(dir.to_string()),
+            Caller::Plan(id) => Target::Plan(id.to_string()),
+        }
+    }
+}
+
 /// The MCP endpoint of one item. Requests about an item that does not exist are 404 before any
 /// JSON-RPC, like the rest of `/api/workitems`.
 pub async fn mcp(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>, Query(mode): Query<Mode>, body: Bytes) -> Response {
@@ -124,10 +133,17 @@ async fn serve(state: &AppState, workspace: &Workspace, caller: Caller<'_>, body
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return Json(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "parse error" } })).into_response();
     };
-    let Some(id) = message.get("id").cloned() else {
-        return StatusCode::ACCEPTED.into_response(); // a notification, e.g. notifications/initialized
-    };
     let params = message.get("params").cloned().unwrap_or(Value::Null);
+    let Some(id) = message.get("id").cloned() else {
+        // A notification, e.g. notifications/initialized. A cancelled `permission` call keeps its
+        // HTTP request open, so only this notification ends it.
+        if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
+            if let Some(request) = params.get("requestId") {
+                permissions::cancel(state, &workspace.name, &caller.target(), request);
+            }
+        }
+        return StatusCode::ACCEPTED.into_response();
+    };
     let reply = match message.get("method").and_then(Value::as_str).unwrap_or_default() {
         "initialize" => Ok(json!({
             "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
@@ -140,7 +156,7 @@ async fn serve(state: &AppState, workspace: &Workspace, caller: Caller<'_>, body
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let (text, is_error) = match dispatch(state, workspace, &caller, name, &args).await {
+            let (text, is_error) = match dispatch(state, workspace, &caller, name, &args, &id).await {
                 Ok(text) => (text, false),
                 Err(text) => (text, true),
             };
@@ -155,10 +171,9 @@ async fn serve(state: &AppState, workspace: &Workspace, caller: Caller<'_>, body
     Json(response).into_response()
 }
 
-async fn dispatch(state: &AppState, workspace: &Workspace, caller: &Caller<'_>, tool: &str, args: &Value) -> Result<String, String> {
+async fn dispatch(state: &AppState, workspace: &Workspace, caller: &Caller<'_>, tool: &str, args: &Value, rpc_id: &Value) -> Result<String, String> {
     match (caller, tool) {
-        (Caller::Item { dir, chat: true }, "permission") => permissions::request(state, workspace, &Target::Item(dir.to_string()), args).await,
-        (Caller::Plan(id), "permission") => permissions::request(state, workspace, &Target::Plan(id.to_string()), args).await,
+        (Caller::Item { chat: true, .. } | Caller::Plan(_), "permission") => permissions::request(state, workspace, &caller.target(), args, rpc_id).await,
         (Caller::Item { .. }, "permission") => Err("permission is only for chat sessions".into()),
         (Caller::Item { dir, .. }, _) => call(state, workspace, dir, tool, args).await,
         (Caller::Plan(_), _) => Err(format!("unknown tool {tool}")),
@@ -173,7 +188,7 @@ pub async fn mcp_stream() -> StatusCode {
 fn tools(caller: &Caller) -> Value {
     let permission = json!({
         "name": "permission",
-        "description": "Claude Code's permission prompt tool of a chat session: asks the human to allow or deny a tool call, and waits for the answer.",
+        "description": "Internal: Claude Code's permission prompt tool of a chat session, which asks the human to allow or deny a tool call and waits for the answer. Claude Code calls it itself; never call it directly.",
         "inputSchema": { "type": "object", "properties": {
             "tool_name": { "type": "string" },
             "input": { "type": "object" },
