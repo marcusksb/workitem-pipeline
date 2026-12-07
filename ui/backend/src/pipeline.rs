@@ -305,6 +305,9 @@ impl Pipeline {
             None if pipeline.reads_prs() => {
                 return Err("a board without a repo has no PRs, so no PR stage and no pr_status".into());
             }
+            None if pipeline.stages.iter().any(|s| s.writes_code) => {
+                return Err("a board without a repo changes no code, so no stage with writes_code".into());
+            }
             _ => {}
         }
         let names: HashSet<&str> = pipeline.stages.iter().map(|s| s.name.as_str()).collect();
@@ -334,6 +337,9 @@ impl Pipeline {
                 if !stage.next.contains(target) {
                     return Err(format!("'{}' has {key} '{target}', which is not in its next", stage.name));
                 }
+            }
+            if stage.writes_code && stage.develops() {
+                return Err(format!("'{}' develops, which changes code already: drop writes_code", stage.name));
             }
             if stage.handler.is_some() && stage.prompt.is_some() {
                 return Err(format!("'{}' has both a handler and a prompt", stage.name));
@@ -876,6 +882,12 @@ mod tests {
     }
 
     #[test]
+    fn writes_code_is_for_a_stage_that_does_not_develop() {
+        assert!(parse(r#"[{"name":"a","handler":"review","writes_code":true}]"#, "a").unwrap().stage("a").unwrap().writes_code);
+        assert!(parse(r#"[{"name":"a","handler":"workitem-start","writes_code":true}]"#, "a").unwrap_err().contains("develops"));
+    }
+
+    #[test]
     fn reads_a_watch_script_and_its_interval() {
         let pipeline = parse(r#"[{"name":"a","watch":{"every":"2h","command":"prune"}},{"name":"b"}]"#, "a").unwrap();
         let watch = &pipeline.stage("a").unwrap().watch[0];
@@ -967,6 +979,7 @@ mod tests {
         let reviews = r#"[{"name":"a","next":["b"],"watch":{"every":"5s","command":"pr-review"},"on_merge":"b"},{"name":"b"}]"#;
         assert!(without(reviews, "").unwrap_err().contains("without a repo"));
         assert!(without(r#"[{"name":"a","pr_status":true}]"#, "").unwrap_err().contains("without a repo"));
+        assert!(without(r#"[{"name":"a","handler":"h","writes_code":true}]"#, "").unwrap_err().contains("without a repo"));
     }
 
     #[test]

@@ -626,15 +626,19 @@ If the edit fails because the file changed, read it again and retry.",
 pub fn handler_prompt(state: &AppState, place: &Place, stage: &Stage, instructions: &str) -> String {
     let session = format!("wi-{}", place.dir);
     // Development and a `writes_code` stage change code, so they do not get the read-only text.
-    let rules = if stage.develops() {
-        "The workitem is approved. If it is already in the development stage, resume it as is and do not\n\
+    // `Pipeline::parse` refuses `writes_code` on a board without a repo, so there is a worktree path.
+    let rules = match place.repo {
+        _ if stage.develops() => "The workitem is approved. If it is already in the development stage, resume it as is and do not\n\
 ask whether to resume or restart.\n"
-    } else if stage.writes_code {
-        "Change code only in the item's worktree, as the instructions say. Only change the workitem with the\n\
-instructions' own steps, with workitem-move, and by editing its agent_status line.\n"
-    } else {
-        "Only change the workitem with the instructions' own steps, with workitem-move, and by editing its\n\
+            .to_string(),
+        Some(repo) if stage.writes_code => format!(
+            "Change code only in the item's worktree {}, as the instructions say. Only change the workitem with the\n\
+instructions' own steps, with workitem-move, and by editing its agent_status line.\n",
+            git::worktree_path(place.workspace, repo, place.dir).display()
+        ),
+        _ => "Only change the workitem with the instructions' own steps, with workitem-move, and by editing its\n\
 agent_status line. Do not change code.\n"
+            .to_string(),
     };
     let kill = if stage.develops() {
         String::new()
@@ -870,7 +874,7 @@ mod tests {
         let stage: Stage = serde_json::from_str(r#"{"name": "self_review", "handler": "review", "writes_code": true}"#).unwrap();
         let prompt = handler_prompt(&state, &place, &stage, "steps");
         assert!(!prompt.contains("Do not change code"), "{prompt}");
-        assert!(prompt.contains("Change code only in the item's worktree"), "{prompt}");
+        assert!(prompt.contains("Change code only in the item's worktree /w/main/.worktrees/proj-item-1,"), "{prompt}");
         assert!(!prompt.contains("resume it as is"), "{prompt}");
         assert!(prompt.contains("tmux kill-session"), "{prompt}");
         let stage: Stage = serde_json::from_str(r#"{"name": "analyze", "handler": "review"}"#).unwrap();
