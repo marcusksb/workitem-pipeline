@@ -10,7 +10,8 @@ item is set to blocked. The handler itself is started by workitem-run-item. The 
 in the item's frontmatter as handler_attempts, and workitem-move clears them when the item changes
 stage, so an item that comes back starts over. With --progress <key> a start records the item's
 `<key>` as handler_progress, and when `<key>` differs at the next start the handler got somewhere
-(a planned hand-over to a fresh session, not a crash), so the attempts start over from 0. With --max-running N it starts nothing while N
+(a planned hand-over to a fresh session, not a crash), so the attempts start over from 0; nothing caps
+those hand-overs, so the handler must bound them itself. With --max-running N it starts nothing while N
 items of the stage are `working` with a live session.
 """
 import json, os, subprocess, sys
