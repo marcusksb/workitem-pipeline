@@ -347,8 +347,10 @@ pub async fn resume_session(
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
     let session = format!("wi-{dir}");
-    // `working` first: an `ok` item with a live session is reaped by the dispatcher.
-    set_status(&path, "working").map_err(internal)?;
+    // `working` first: an `ok` item with a live session is reaped by the dispatcher. A chat resume
+    // runs no turn until the human writes, so no `Stop` hook would end a `working` (decision 105).
+    let status = if launch::headless(&workspace, crate::config::AgentKind::Claude) { "blocked: waiting for input" } else { "working" };
+    set_status(&path, status).map_err(internal)?;
     if let Err(e) = launch::resume_item(&state, &session, &workspace, &place, &record).await {
         let _ = set_status(&path, &item.agent_status);
         return Err(conflict(e));

@@ -75,7 +75,17 @@ impl Chat {
             text.push('\n');
         }
         fs::write(self.input(), text).map_err(fail(&self.input()))?;
-        fs::OpenOptions::new().create(true).append(true).open(self.output()).map_err(fail(&self.output()))?;
+        let output = self.output();
+        let mut file = fs::OpenOptions::new().create(true).read(true).append(true).open(&output).map_err(fail(&output))?;
+        // A session killed mid-write leaves a partial last line; the next event must not join it.
+        let len = file.metadata().map_err(fail(&output))?.len();
+        if len > 0 {
+            let mut last = [0u8];
+            file.seek(SeekFrom::Start(len - 1)).and_then(|_| file.read_exact(&mut last)).map_err(fail(&output))?;
+            if last[0] != b'\n' {
+                file.write_all(b"\n").map_err(fail(&output))?;
+            }
+        }
         Ok(())
     }
 }
@@ -279,6 +289,9 @@ mod tests {
         chat.prepare(None).unwrap();
         assert_eq!(fs::read_to_string(chat.input()).unwrap(), "", "a resume replays nothing");
         assert_eq!(fs::read_to_string(chat.output()).unwrap(), "old\n", "history stays");
+        fs::write(chat.output(), "old\n{\"cut").unwrap();
+        chat.prepare(None).unwrap();
+        assert_eq!(fs::read_to_string(chat.output()).unwrap(), "old\n{\"cut\n", "a partial line is ended");
     }
 
     #[test]

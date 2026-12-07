@@ -436,7 +436,7 @@ fn plan_settings(state: &AppState, chat: bool) -> String {
 /// Whether a session of `kind` in `workspace` runs as a chat session. Only Claude does: a
 /// workspace whose agent is not Claude (it may have changed since `session_ui` was set) runs the
 /// terminal.
-fn headless(workspace: &Workspace, kind: AgentKind) -> bool {
+pub fn headless(workspace: &Workspace, kind: AgentKind) -> bool {
     workspace.session_ui == SessionUi::Chat && kind == AgentKind::Claude
 }
 
@@ -576,7 +576,7 @@ const LAUNCH: &str = r#"t=$1; f=$2; shift 2; if [ -n "$t" ]; then GH_TOKEN=$(cat
 /// process to stop: `tail` only notices a closed pipe on its next write, so it would keep the
 /// pane alive after the agent exited, and nothing would reap the session. The script kills it
 /// when the agent returns (or the pane is hung up) and exits with the agent's status.
-const LAUNCH_CHAT: &str = r#"t=$1; in=$2; out=$3; shift 3; if [ -n "$t" ]; then GH_TOKEN=$(cat -- "$t") || exit 1; rm -f -- "$t"; export GH_TOKEN; fi; d=$(mktemp -d) || exit 1; mkfifo "$d/p" || exit 1; tail -n +1 -f "$in" > "$d/p" & tp=$!; trap 'kill $tp 2>/dev/null; rm -rf "$d"' EXIT HUP TERM; "$@" < "$d/p" >> "$out"; exit $?"#;
+const LAUNCH_CHAT: &str = r#"t=$1; in=$2; out=$3; shift 3; if [ -n "$t" ]; then GH_TOKEN=$(cat -- "$t") || exit 1; rm -f -- "$t"; export GH_TOKEN; fi; d=$(mktemp -d) || exit 1; trap 'kill $tp 2>/dev/null; rm -rf "$d"' EXIT HUP TERM; mkfifo "$d/p" || exit 1; tail -n +1 -f "$in" > "$d/p" & tp=$!; "$@" < "$d/p" >> "$out"; exit $?"#;
 
 static PROMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

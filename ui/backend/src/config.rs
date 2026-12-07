@@ -387,14 +387,15 @@ impl Store {
         if let Some(error) = workspace.error {
             return Err(format!("fix workspace.toml first: {error}"));
         }
-        // Chat runs Claude only. The agent that applies is the one this change leaves.
+        // Chat runs Claude only. The agent that applies is the one this change leaves. Checked only
+        // when the change touches either, so an agent changed elsewhere does not block other settings.
         let kind = match &agent {
             Some(agent) => agent.as_ref().map(|a| a.kind),
             None => workspace.agent.as_ref().map(|a| a.kind),
         }
         .or_else(|| self.default_agent().map(|a| a.kind))
         .unwrap_or_default();
-        if change.session_ui.unwrap_or(workspace.session_ui) == SessionUi::Chat && kind != AgentKind::Claude {
+        if (change.session_ui.is_some() || agent.is_some()) && change.session_ui.unwrap_or(workspace.session_ui) == SessionUi::Chat && kind != AgentKind::Claude {
             return Err(format!("chat sessions need the Claude agent, not {}", kind.name()));
         }
         let path = workspace.dir.join("workspace.toml");
@@ -619,6 +620,9 @@ mod tests {
         store.set_default_agent(Some(omp.clone())).unwrap();
         assert!(store.update("app", chat(SessionUi::Chat)).is_ok(), "the workspace's own Claude agent applies");
         assert!(store.set_agent("app", None).is_err(), "clearing it leaves the default omp");
+        let tracker = SettingsChange { issue_tracker: Some("github"), ..Default::default() };
+        fs::write(dir.path().join("workspaces/app/workspace.toml"), "session_ui = \"chat\"\n").unwrap();
+        assert!(store.update("app", tracker).is_ok(), "a change that touches neither is not checked");
         store.update("app", chat(SessionUi::Terminal)).unwrap();
         assert!(store.set_agent("app", None).is_ok(), "terminal runs any kind");
         assert!(store.update("app", chat(SessionUi::Chat)).err().unwrap().contains("not omp"), "the default agent applies when the workspace has none");
