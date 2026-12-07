@@ -47,7 +47,7 @@ export function TopBar({ workspace, pipelines, board, activeItems, view, onView,
   return (
     <header className="top-bar flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-5 py-2">
       <div className="flex min-w-0 flex-[1_1_160px] items-baseline gap-2">
-        <h1 className="truncate text-sm font-semibold">{workspace && board ? boardLabel(pipelines, workspace.name, board) : (workspace?.name ?? "Workload")}</h1>
+        <h1 className="truncate text-sm font-semibold">{activeItems ? "Active Items" : workspace && board ? boardLabel(pipelines, workspace.name, board) : (workspace?.name ?? "Workload")}</h1>
         {repo && (
           <span className="truncate font-mono text-[13.5px] text-muted-foreground" title={repo}>
             {repoName(repo)}

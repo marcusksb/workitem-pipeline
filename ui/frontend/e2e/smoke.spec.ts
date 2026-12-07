@@ -478,6 +478,7 @@ test("the selected workspace stays in the URL and survives a reload", async ({ p
 test("Active Items has the Board and List views and comes back when its workspace does", async ({ page }) => {
   await page.goto(base);
   await page.getByRole("button", { name: /Active Items/ }).click();
+  await expect(page.locator(".top-bar h1")).toHaveText("Active Items");
   const columns = page.locator('.active-items [data-view]');
   await expect(columns).toHaveAttribute("data-view", "board");
   await expect(columns.locator("section[data-section]")).toHaveCount(3);

@@ -26,8 +26,7 @@ export function ActiveItems({ items, pipelines, workspace, view, selected, onSel
     { key: "follow-ups", title: "Open follow-ups", items: sections.followUps },
   ];
   return (
-    <div className="active-items flex flex-col gap-4">
-      <h2 className="text-lg font-semibold">Active Items</h2>
+    <div className="active-items">
       <div data-view={view} className={cn("group/board gap-2.5", view === "list" ? "flex flex-col" : "grid auto-cols-[minmax(240px,1fr)] grid-flow-col")}>
         {groups.map(({ key, title, items: inSection }) => (
           <section key={key} className="active-items-section flex min-h-[120px] flex-col gap-1.5 rounded-[10px] bg-[color-mix(in_srgb,var(--foreground)_4%,var(--background))] p-1.5 group-data-[view=list]/board:min-h-0" data-section={key} aria-labelledby={`active-items-${key}`}>
