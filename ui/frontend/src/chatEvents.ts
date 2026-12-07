@@ -18,6 +18,8 @@ export type ChatState = {
   requests: PermissionRequest[];
   /** Where each tool call is in `turns`, by `tool_use_id`. */
   tools: Record<string, number>;
+  /** The model of the session: from its `system` init line, then from each reply (it follows a `/model` switch). */
+  model?: string;
 };
 
 export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {} };
@@ -91,11 +93,17 @@ export function applyLine(state: ChatState, line: string): ChatState {
   }
   // What a subagent says stays inside its tool call.
   if (event.parent_tool_use_id) return state;
+  if (event.type === "system" && event.subtype === "init" && typeof event.model === "string") return { ...state, model: event.model };
   // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
   if (event.type === "result" || event.type === "session_start") return { ...state, running: false };
   if (!isObject(event.message)) return state;
   if (event.type === "user") return userMessage(state, event.message);
-  if (event.type === "assistant") return assistantMessage(state, event.message);
+  if (event.type === "assistant") {
+    const next = assistantMessage(state, event.message);
+    const model = event.message.model;
+    // Claude's own error replies carry the model `<synthetic>`.
+    return typeof model === "string" && model !== "<synthetic>" && model !== next.model ? { ...next, model } : next;
+  }
   return state;
 }
 

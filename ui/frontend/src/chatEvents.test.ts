@@ -18,6 +18,17 @@ describe("applyLine", () => {
     expect(fold(user("hello"), { type: "result", subtype: "success" }).running).toBe(false);
   });
 
+  it("knows the model from the init line and follows the model of each reply", () => {
+    expect(fold(user("hello")).model).toBeUndefined();
+    const init = { type: "system", subtype: "init", model: "claude-opus-5-5" };
+    expect(fold(init).model).toBe("claude-opus-5-5");
+    const reply = { type: "assistant", message: { role: "assistant", model: "claude-sonnet-5-5", content: [] } };
+    expect(fold(init, reply).model).toBe("claude-sonnet-5-5");
+    expect(fold(init, { type: "system", subtype: "hook_response" }).model).toBe("claude-opus-5-5");
+    const error = { type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [] } };
+    expect(fold(init, error).model).toBe("claude-opus-5-5");
+  });
+
   it("a session start ends a turn the last session left without a result", () => {
     expect(fold(user("hello"), { type: "session_start" }).running).toBe(false);
     expect(fold({ type: "session_start" }, user("hello")).running).toBe(true);

@@ -107,6 +107,7 @@ export function Chat({ target }: { target: ChatTarget }) {
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       <Composer running={state.running} onSend={send} onStop={() => void stop()} />
+      {state.model && <div className="-mt-1 px-1 text-xs text-muted-foreground">Model: {state.model}</div>}
     </div>
   );
 }
