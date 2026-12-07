@@ -18,6 +18,11 @@ describe("applyLine", () => {
     expect(fold(user("hello"), { type: "result", subtype: "success" }).running).toBe(false);
   });
 
+  it("a session start ends a turn the last session left without a result", () => {
+    expect(fold(user("hello"), { type: "session_start" }).running).toBe(false);
+    expect(fold({ type: "session_start" }, user("hello")).running).toBe(true);
+  });
+
   it("pairs a tool call with its result by id, whatever comes between", () => {
     const state = fold(
       user("go"),
@@ -95,6 +100,7 @@ describe("inputKey", () => {
     expect(inputKey({ key: "Enter", shiftKey: false })).toBe("send");
     expect(inputKey({ key: "Enter", shiftKey: true })).toBe("newline");
     expect(inputKey({ key: "Enter", shiftKey: false, isComposing: true })).toBe("other");
+    expect(inputKey({ key: "Enter", shiftKey: false, keyCode: 229 })).toBe("other");
     expect(inputKey({ key: "a", shiftKey: false })).toBe("other");
   });
 });

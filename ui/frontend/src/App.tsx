@@ -170,14 +170,14 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   /** A brief or Info edit has unsaved changes, so Escape must not drop them by closing the panel. */
   const [dirtyEdit, setDirtyEdit] = useState(false);
   // Escape closes the panel like a click on the background, except where it is real input: the
-  // terminal's Escape belongs to the agent, a dialog or menu closes on its own, and a native
+  // terminal's Escape belongs to the agent, the chat keeps its unsent message, a dialog or menu closes on its own, and a native
   // select keeps the key while it has focus.
   useEffect(() => {
     if (!detailOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       const target = event.target instanceof Element ? event.target : document.activeElement;
-      if (target?.closest(".terminal, select, [role=dialog], [role=menu], [role=listbox]")) return;
+      if (target?.closest(".terminal, .chat, select, [role=dialog], [role=menu], [role=listbox]")) return;
       if (dirtyEdit && !confirm("Discard your changes?")) return;
       navigate({});
     };

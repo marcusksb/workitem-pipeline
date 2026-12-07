@@ -90,7 +90,8 @@ export function applyLine(state: ChatState, line: string): ChatState {
   }
   // What a subagent says stays inside its tool call.
   if (event.parent_tool_use_id) return state;
-  if (event.type === "result") return { ...state, running: false };
+  // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
+  if (event.type === "result" || event.type === "session_start") return { ...state, running: false };
   if (!isObject(event.message)) return state;
   if (event.type === "user") return userMessage(state, event.message);
   if (event.type === "assistant") return assistantMessage(state, event.message);
@@ -134,9 +135,10 @@ export function bangCommands(text: string): string[] {
 /** The message that makes Claude run `command` through its Bash tool: a headless session has no `!` mode (decision 107). */
 export const runRequest = (command: string) => `Run this command with the Bash tool and show me the output:\n\n${command}`;
 
-/** What the input does with a key: Enter sends, Shift+Enter (and an IME composition) leaves it to the textarea. */
-export function inputKey(event: { key: string; shiftKey: boolean; isComposing?: boolean }): "send" | "newline" | "other" {
-  if (event.key !== "Enter" || event.isComposing) return "other";
+/** What the input does with a key: Enter sends, Shift+Enter (and an IME composition) leaves it to the textarea.
+ *  Safari reports the Enter that ends a composition with `isComposing` false but keyCode 229. */
+export function inputKey(event: { key: string; shiftKey: boolean; isComposing?: boolean; keyCode?: number }): "send" | "newline" | "other" {
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return "other";
   return event.shiftKey ? "newline" : "send";
 }
 

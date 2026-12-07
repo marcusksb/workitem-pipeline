@@ -64,13 +64,16 @@ export function Chat({ target }: { target: ChatTarget }) {
     if (element && stuck.current) element.scrollTop = element.scrollHeight;
   }, [state]);
 
+  /** Sends a message; false when it failed (the error is shown). */
   const send = useCallback(
     async (text: string) => {
       setError(undefined);
       try {
         await chatApi.message(target, text);
+        return true;
       } catch (e) {
         setError(message(e));
+        return false;
       }
     },
     [key],
@@ -262,7 +265,7 @@ function QuestionCard({ questions, busy, onAnswer, onSkip }: { questions: Return
 }
 
 /** The input: Enter sends, Shift+Enter makes a newline, and it grows with its text. */
-function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text: string) => Promise<void>; onStop: () => void }) {
+function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
   const [text, setText] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -273,9 +276,11 @@ function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text
   }, [text]);
   const submit = () => {
     const sent = text.trim();
-    if (!sent) return;
+    // While a turn runs, Stop replaces Send and Enter sends nothing.
+    if (!sent || running) return;
     setText("");
-    void onSend(sent);
+    // A message that was not sent comes back, unless the human already typed another.
+    void onSend(sent).then((ok) => ok || setText((current) => current || sent));
   };
   return (
     <div className="flex items-end gap-2">

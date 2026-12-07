@@ -2905,8 +2905,10 @@ fn chat_out(folder: &Path) -> PathBuf {
     outs.into_iter().next().unwrap_or_else(|| folder.join("none"))
 }
 
+/// The conversation lines of an output file, without the marker each start appends.
 fn lines(path: &Path) -> Vec<serde_json::Value> {
-    fs::read_to_string(path).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    let all = fs::read_to_string(path).unwrap_or_default().lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).collect::<Vec<_>>();
+    all.into_iter().filter(|l| l["type"] != "session_start").collect()
 }
 
 /// Reads text frames from `socket` until `seen` holds `n` lines; fails after 5 seconds.
@@ -2955,6 +2957,7 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let out = || chat_out(&w.ws.join(dir).join("chat"));
     eventually("the prompt came back on stdout", || !lines(&out()).is_empty()).await;
+    assert!(fs::read_to_string(out()).unwrap().starts_with("{\"type\":\"session_start\"}\n"), "the start is marked");
     let first = &lines(&out())[0];
     assert_eq!((first["type"].as_str(), first["message"]["role"].as_str()), (Some("user"), Some("user")));
     assert!(first["message"]["content"].as_str().unwrap().contains("You are working on workitem T-50-chat"), "{first}");
@@ -3000,11 +3003,11 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     assert!(connect_async(request("http://evil.example")).await.is_err());
     let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
     let mut seen: Vec<String> = vec![];
-    collect(&mut socket, 3, &mut seen).await.expect("history");
-    assert!(seen[1].contains("second"), "{seen:?}");
+    collect(&mut socket, 4, &mut seen).await.expect("history");
+    assert!(seen[2].contains("second"), "{seen:?}");
     post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"live"}"#).await;
-    collect(&mut socket, 4, &mut seen).await.expect("a line appended later");
-    assert!(seen[3].contains("live"), "{seen:?}");
+    collect(&mut socket, 5, &mut seen).await.expect("a line appended later");
+    assert!(seen[4].contains("live"), "{seen:?}");
 
     // A pending permission request is a `permission` frame on the stream, and its answer clears it.
     let call = ask_permission(&w, &format!("/api/mcp/app/{dir}?chat=true"), serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
@@ -3036,7 +3039,7 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     assert_eq!(field(&w.ws, dir, "agent_status"), "ok");
     let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
     let mut history = vec![];
-    collect(&mut socket, 5, &mut history).await.expect("an ended session's history stays readable");
+    collect(&mut socket, 6, &mut history).await.expect("an ended session's history stays readable");
 }
 
 #[tokio::test]

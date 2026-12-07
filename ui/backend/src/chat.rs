@@ -86,6 +86,8 @@ impl Chat {
                 file.write_all(b"\n").map_err(fail(&output))?;
             }
         }
+        // Tells the chat a new process starts: a turn cut off by the last one's end is not running.
+        file.write_all(format!("{}\n", json!({ "type": "session_start" })).as_bytes()).map_err(fail(&output))?;
         Ok(())
     }
 }
@@ -297,14 +299,16 @@ mod tests {
         let chat = Chat { dir: dir.path().join("chat"), id: "abc-1".into() };
         chat.prepare(Some("first")).unwrap();
         assert_eq!(fs::read_to_string(chat.input()).unwrap(), format!("{}\n", user_line("first")));
+        let start = "{\"type\":\"session_start\"}\n";
+        assert_eq!(fs::read_to_string(chat.output()).unwrap(), start, "each start is marked");
         fs::write(chat.output(), "old\n").unwrap();
         append(&chat.input(), "second").unwrap();
         chat.prepare(None).unwrap();
         assert_eq!(fs::read_to_string(chat.input()).unwrap(), "", "a resume replays nothing");
-        assert_eq!(fs::read_to_string(chat.output()).unwrap(), "old\n", "history stays");
+        assert_eq!(fs::read_to_string(chat.output()).unwrap(), format!("old\n{start}"), "history stays");
         fs::write(chat.output(), "old\n{\"cut").unwrap();
         chat.prepare(None).unwrap();
-        assert_eq!(fs::read_to_string(chat.output()).unwrap(), "old\n{\"cut\n", "a partial line is ended");
+        assert_eq!(fs::read_to_string(chat.output()).unwrap(), format!("old\n{{\"cut\n{start}"), "a partial line is ended");
     }
 
     #[test]
