@@ -68,7 +68,7 @@ async fn reap(state: &AppState, workspace: &Workspace, item: &Workitem, session:
     if status.starts_with(permissions::BLOCKED) && !permissions::pending(state, &workspace.name, &item.dir) {
         status = "working";
         if session.is_some() {
-            let _ = set_status(&path, status);
+            permissions::lift_stale(state, &workspace.name, &item.dir, &path);
         }
     }
     match session {

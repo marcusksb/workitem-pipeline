@@ -181,19 +181,33 @@ fn no_frontmatter() -> io::Error {
 
 /// Sets frontmatter fields in place, appending missing ones. The body is untouched.
 pub fn set_fields(path: &std::path::Path, fields: &[(&str, &str)]) -> io::Result<()> {
-    replace(path, |text| {
-        let end = frontmatter_end(text).ok_or_else(no_frontmatter)?;
-        let mut lines: Vec<String> = text[4..end].lines().map(String::from).collect();
-        for (key, value) in fields {
-            let line = format!("{key}: {value}");
-            match lines.iter_mut().find(|l| l.split_once(':').is_some_and(|(k, _)| k.trim() == *key)) {
-                Some(existing) => *existing = line,
-                None => lines.push(line),
-            }
+    replace(path, |text| with_fields(text, fields).map(Some)).map(|_| ())
+}
+
+fn with_fields(text: &str, fields: &[(&str, &str)]) -> io::Result<String> {
+    let end = frontmatter_end(text).ok_or_else(no_frontmatter)?;
+    let mut lines: Vec<String> = text[4..end].lines().map(String::from).collect();
+    for (key, value) in fields {
+        let line = format!("{key}: {value}");
+        match lines.iter_mut().find(|l| l.split_once(':').is_some_and(|(k, _)| k.trim() == *key)) {
+            Some(existing) => *existing = line,
+            None => lines.push(line),
         }
-        Ok(Some(format!("---\n{}{}", lines.join("\n"), &text[end..])))
+    }
+    Ok(format!("---\n{}{}", lines.join("\n"), &text[end..]))
+}
+
+/// Sets frontmatter field `key` to `value`, but only while its current value (empty when missing)
+/// passes `when`, checked in the same write so a concurrent change is never overwritten. Returns
+/// `false` when it did not pass.
+pub fn set_field_if(path: &std::path::Path, key: &str, value: &str, when: impl Fn(&str) -> bool) -> io::Result<bool> {
+    replace(path, |text| {
+        let current = frontmatter(text).remove(key).unwrap_or_default();
+        if !when(&current) {
+            return Ok(None);
+        }
+        with_fields(text, &[(key, value)]).map(Some)
     })
-    .map(|_| ())
 }
 
 /// Replaces everything after the frontmatter with `body`, but only while it still equals `base`
@@ -297,6 +311,17 @@ mod tests {
         assert_eq!(items[0].issue_status_category, "done");
         assert_eq!(items[1].issue_status, "");
         assert_eq!(items[1].issue_status_category, "");
+    }
+
+    #[test]
+    fn set_field_if_writes_only_while_the_current_value_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("workitem.md");
+        fs::write(&file, "---\ntitle: T\nagent_status: ok\n---\nbody\n").unwrap();
+        assert!(!set_field_if(&file, "agent_status", "working", |s| s.starts_with("blocked")).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "---\ntitle: T\nagent_status: ok\n---\nbody\n");
+        assert!(set_field_if(&file, "agent_status", "working", |s| s == "ok").unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "---\ntitle: T\nagent_status: working\n---\nbody\n");
     }
 
     #[test]

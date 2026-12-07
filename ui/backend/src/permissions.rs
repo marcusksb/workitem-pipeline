@@ -76,12 +76,22 @@ pub fn key(workspace: &str, target: &Target) -> String {
 pub fn requests(state: &AppState, key: &str) -> Vec<Request> {
     let pending = state.pending.lock().unwrap();
     let list = pending.get(key).map(|w| w.list.as_slice()).unwrap_or_default();
-    list.iter().map(|p| Request { id: p.id.clone(), tool_name: p.tool_name.clone(), input: p.input.clone(), tool_use_id: p.tool_use_id.clone(), asked_at: p.asked_at.clone() }).collect()
+    list.iter().filter(|p| p.answer.is_some()).map(|p| Request { id: p.id.clone(), tool_name: p.tool_name.clone(), input: p.input.clone(), tool_use_id: p.tool_use_id.clone(), asked_at: p.asked_at.clone() }).collect()
 }
 
 /// Whether the item has a request that waits.
 pub fn pending(state: &AppState, workspace: &str, dir: &str) -> bool {
     state.pending.lock().unwrap().contains_key(&format!("{workspace}/{dir}"))
+}
+
+/// Puts a permission block without its request (the backend restarted while it waited) back to
+/// `working`. The check holds the lock and compares in the write, so a request answered or a
+/// status written meanwhile is left alone.
+pub fn lift_stale(state: &AppState, workspace: &str, dir: &str, path: &std::path::Path) {
+    let pending = state.pending.lock().unwrap();
+    if !pending.contains_key(&format!("{workspace}/{dir}")) {
+        let _ = workitem::set_field_if(path, "agent_status", "working", |s| s.starts_with(BLOCKED));
+    }
 }
 
 /// The file whose status the target keeps: an item's `workitem.md` (`agent_status`), a plan's
@@ -122,8 +132,9 @@ fn read_status(path: &std::path::Path, field: &str) -> Option<String> {
 /// Takes the request out of the pending list however the call ends: the answer arrives, Claude
 /// cancels it, or the client goes (the session was killed), so an item is never left blocked by a
 /// request nobody holds. While others wait the status names one of them; after the last it is the
-/// status the first request replaced (`working` if that was a stale block). A status someone else
-/// changed meanwhile is left alone. The status is written under the lock, so it cannot interleave
+/// status the first request replaced (`working` if that was a stale block or an `asking parent`
+/// one, which a later answer lifts on its own). A status someone else changed meanwhile is left
+/// alone. The status is written under the lock, so it cannot interleave
 /// with a new request's.
 struct Release<'a> {
     state: &'a AppState,
@@ -145,9 +156,7 @@ impl Drop for Release<'_> {
             None => pending.remove(&self.key).map(|w| w.prior).unwrap_or_default(),
         };
         if let Some((path, field)) = status_file(self.workspace, self.target) {
-            if read_status(&path, field).is_some_and(|s| is_blocked(self.target, &s) && s != next) {
-                let _ = workitem::set_fields(&path, &[(field, &next)]);
-            }
+            let _ = workitem::set_field_if(&path, field, &next, |s| is_blocked(self.target, s));
         }
         drop(pending);
         self.state.wake.notify_one();
@@ -168,7 +177,7 @@ pub async fn request(state: &AppState, workspace: &Workspace, target: &Target, a
     {
         let mut pending = state.pending.lock().unwrap();
         let waiting = pending.entry(key.clone()).or_insert_with(|| {
-            let prior = file.as_ref().and_then(|(path, field)| read_status(path, field)).filter(|s| !is_blocked(target, s));
+            let prior = file.as_ref().and_then(|(path, field)| read_status(path, field)).filter(|s| !is_blocked(target, s) && !s.starts_with(questions::ASKING));
             Waiting { prior: prior.unwrap_or_else(|| "working".into()), list: vec![] }
         });
         waiting.list.push(Pending {
@@ -181,7 +190,8 @@ pub async fn request(state: &AppState, workspace: &Workspace, target: &Target, a
             answer: Some(answer),
         });
         if let Some((path, field)) = &file {
-            let _ = workitem::set_fields(path, &[(field, &blocked_status(target, tool_name, &input))]);
+            // An open `ask_parent` question stays visible to the parent's watcher.
+            let _ = workitem::set_field_if(path, field, &blocked_status(target, tool_name, &input), |s| !s.starts_with(questions::ASKING));
         }
     }
     let _release = Release { state, workspace, target, key, id };
