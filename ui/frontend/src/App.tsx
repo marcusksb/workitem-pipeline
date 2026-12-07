@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useReducer, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api } from "./api";
 import { Board } from "./Board";
 import { Action, boardNames, itemKey, parseBoards, pickBoard, shownBoard } from "./boardState";
@@ -177,7 +177,9 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const error = state.error;
   const inView = workspace ? [workspace] : [];
   const boardsInView = boardNames(pipelines, inView);
-  const activeBoard = pickBoard(route.board, workspace ? storedBoards()[workspace] : undefined, boardsInView);
+  // Read on navigation only, so a board picked in another tab does not swap this one's board on a re-render.
+  const remembered = useMemo(() => (workspace ? storedBoards()[workspace] : undefined), [workspace, route.board]);
+  const activeBoard = pickBoard(route.board, remembered, boardsInView);
   // The board on screen is the one this workspace opens on next time.
   useEffect(() => {
     if (!workspace || !activeBoard) return;
@@ -266,7 +268,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
         )}
         <main className="relative flex min-h-0 flex-1">
           <div className="min-w-0 flex-1 overflow-auto px-6 py-4 max-md:px-4">
-            <Board items={shown} pipelines={pipelines} workspaces={inView} board={route.board} view={view} selected={selected && itemKey(selected)} onSelect={open} showWorkspace={false} sessions={sessions} onChanged={reload} />
+            <Board items={shown} pipelines={pipelines} workspaces={inView} board={activeBoard} view={view} selected={selected && itemKey(selected)} onSelect={open} showWorkspace={false} sessions={sessions} onChanged={reload} />
           </div>
           {itemPanel.shown && (
             <Leaving leaving={itemPanel.leaving} onDone={itemPanel.done}>

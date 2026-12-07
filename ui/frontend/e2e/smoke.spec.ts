@@ -286,6 +286,11 @@ test("a workspace's boards are tabs in the sidebar and the chosen board stays in
   await expect(tabs.getByRole("tab", { name: /research/ })).toHaveAttribute("aria-selected", "true");
   await page.locator(".column", { hasText: "idea" }).getByText("Research item").click();
   await expect(page).toHaveURL(/#demo\/T-4-research\?board=research$/);
+  // Without board= in the URL, the remembered board is selected and is the one shown.
+  await page.goto(`${base.split("#")[0]}#?workspace=demo`);
+  await expect(tabs.getByRole("tab", { name: /research/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator('.column[data-stage="idea"]')).toContainText("Research item");
+  await expect(page.locator('.column[data-stage="backlog"]')).toHaveCount(0);
 });
 
 test("the top bar switches Board and List and opens New workitem on the board on screen", async ({ page }) => {
@@ -513,7 +518,7 @@ test("quick search opens an item by Jira key, PR number or title, on its own boa
   await page.getByRole("button", { name: /Search/ }).click();
   await search.fill("approve");
   await page.getByRole("option", { name: /Approve me/ }).click();
-  await expect(page).toHaveURL(/#demo\/T-3-approve$/);
+  await expect(page).toHaveURL(/#demo\/T-3-approve\?board=default$/);
 });
 
 test("the palette runs New plan and New workitem", async ({ page }) => {
