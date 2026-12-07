@@ -22,9 +22,18 @@ use crate::{
 /// The block of an item that waits for a permission answer.
 pub const BLOCKED: &str = "blocked: permission: ";
 
+/// The requests of one conversation that wait for the human, and the status they replaced,
+/// which comes back when the last is gone.
+pub struct Waiting {
+    prior: String,
+    list: Vec<Pending>,
+}
+
 /// One request that waits for the human.
 pub struct Pending {
     id: String,
+    /// The JSON-RPC id of its `tools/call`, which a `notifications/cancelled` names.
+    rpc_id: Value,
     tool_name: String,
     input: Value,
     tool_use_id: String,
@@ -66,7 +75,7 @@ pub fn key(workspace: &str, target: &Target) -> String {
 
 pub fn requests(state: &AppState, key: &str) -> Vec<Request> {
     let pending = state.pending.lock().unwrap();
-    let list = pending.get(key).map(Vec::as_slice).unwrap_or_default();
+    let list = pending.get(key).map(|w| w.list.as_slice()).unwrap_or_default();
     list.iter().map(|p| Request { id: p.id.clone(), tool_name: p.tool_name.clone(), input: p.input.clone(), tool_use_id: p.tool_use_id.clone(), asked_at: p.asked_at.clone() }).collect()
 }
 
@@ -90,10 +99,32 @@ fn summary(tool_name: &str, input: &Value) -> String {
     questions::summary(&format!("{tool_name} {what}"))
 }
 
-/// Takes the request out of the pending list however the call ends, and lifts the block when it
-/// was the last: the answer arrives, or the client goes (the session was killed), so an item is
-/// never left blocked by a request nobody holds. The status goes to `working`, which the
-/// dispatcher resets to `ok` when no session is left.
+/// The status of a target with a request pending: an item names the request, a plan record is
+/// `waiting`, as the Notification hook sets it in a terminal.
+fn blocked_status(target: &Target, tool_name: &str, input: &Value) -> String {
+    match target {
+        Target::Item(_) => format!("{BLOCKED}{}", summary(tool_name, input)),
+        Target::Plan(_) => "waiting".into(),
+    }
+}
+
+fn is_blocked(target: &Target, status: &str) -> bool {
+    match target {
+        Target::Item(_) => status.starts_with(BLOCKED),
+        Target::Plan(_) => status == "waiting",
+    }
+}
+
+fn read_status(path: &std::path::Path, field: &str) -> Option<String> {
+    std::fs::read_to_string(path).ok().and_then(|text| workitem::frontmatter(&text).remove(field))
+}
+
+/// Takes the request out of the pending list however the call ends: the answer arrives, Claude
+/// cancels it, or the client goes (the session was killed), so an item is never left blocked by a
+/// request nobody holds. While others wait the status names one of them; after the last it is the
+/// status the first request replaced (`working` if that was a stale block). A status someone else
+/// changed meanwhile is left alone. The status is written under the lock, so it cannot interleave
+/// with a new request's.
 struct Release<'a> {
     state: &'a AppState,
     workspace: &'a Workspace,
@@ -104,29 +135,21 @@ struct Release<'a> {
 
 impl Drop for Release<'_> {
     fn drop(&mut self) {
-        let none_left = {
-            let mut pending = self.state.pending.lock().unwrap();
-            let list = pending.entry(self.key.clone()).or_default();
-            list.retain(|p| p.id != self.id);
-            let empty = list.is_empty();
-            if empty {
-                pending.remove(&self.key);
-            }
-            empty
-        };
-        if !none_left {
+        let mut pending = self.state.pending.lock().unwrap();
+        let Some(waiting) = pending.get_mut(&self.key) else {
             return;
-        }
+        };
+        waiting.list.retain(|p| p.id != self.id);
+        let next = match waiting.list.last() {
+            Some(p) => blocked_status(self.target, &p.tool_name, &p.input),
+            None => pending.remove(&self.key).map(|w| w.prior).unwrap_or_default(),
+        };
         if let Some((path, field)) = status_file(self.workspace, self.target) {
-            // `read` unquotes the status, which holds a colon and may be quoted.
-            let blocked = match self.target {
-                Target::Item(dir) => workitem::read(self.workspace, dir).is_some_and(|(item, _)| item.agent_status.starts_with(BLOCKED)),
-                Target::Plan(_) => std::fs::read_to_string(&path).is_ok_and(|text| workitem::frontmatter(&text).get(field).is_some_and(|v| v == "waiting")),
-            };
-            if blocked {
-                let _ = workitem::set_fields(&path, &[(field, "working")]);
+            if read_status(&path, field).is_some_and(|s| is_blocked(self.target, &s) && s != next) {
+                let _ = workitem::set_fields(&path, &[(field, &next)]);
             }
         }
+        drop(pending);
         self.state.wake.notify_one();
     }
 }
@@ -134,30 +157,46 @@ impl Drop for Release<'_> {
 /// The `permission` tool: records the request, blocks the session's status, and returns once
 /// the human answered, as Claude expects it: `{"behavior":"allow","updatedInput":...}` or
 /// `{"behavior":"deny","message":...}`. There is no deadline: Claude has one answer to wait for.
-pub async fn request(state: &AppState, workspace: &Workspace, target: &Target, args: &Value) -> Result<String, String> {
+pub async fn request(state: &AppState, workspace: &Workspace, target: &Target, args: &Value, rpc_id: &Value) -> Result<String, String> {
     let tool_name = args.get("tool_name").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("tool_name is required")?;
     let input = args.get("input").cloned().unwrap_or_else(|| json!({}));
     let tool_use_id = args.get("tool_use_id").and_then(Value::as_str).unwrap_or_default();
     let (answer, decision) = oneshot::channel();
     let id = plans::uuid();
     let key = key(&workspace.name, target);
-    let status = format!("{BLOCKED}{}", summary(tool_name, &input));
-    state.pending.lock().unwrap().entry(key.clone()).or_default().push(Pending {
-        id: id.clone(),
-        tool_name: tool_name.into(),
-        input: input.clone(),
-        tool_use_id: tool_use_id.into(),
-        asked_at: questions::now(),
-        answer: Some(answer),
-    });
-    let _release = Release { state, workspace, target, key, id };
-    if let Some((path, field)) = status_file(workspace, target) {
-        let status = if matches!(target, Target::Item(_)) { status.as_str() } else { "waiting" };
-        let _ = workitem::set_fields(&path, &[(field, status)]);
+    let file = status_file(workspace, target);
+    {
+        let mut pending = state.pending.lock().unwrap();
+        let waiting = pending.entry(key.clone()).or_insert_with(|| {
+            let prior = file.as_ref().and_then(|(path, field)| read_status(path, field)).filter(|s| !is_blocked(target, s));
+            Waiting { prior: prior.unwrap_or_else(|| "working".into()), list: vec![] }
+        });
+        waiting.list.push(Pending {
+            id: id.clone(),
+            rpc_id: rpc_id.clone(),
+            tool_name: tool_name.into(),
+            input: input.clone(),
+            tool_use_id: tool_use_id.into(),
+            asked_at: questions::now(),
+            answer: Some(answer),
+        });
+        if let Some((path, field)) = &file {
+            let _ = workitem::set_fields(path, &[(field, &blocked_status(target, tool_name, &input))]);
+        }
     }
+    let _release = Release { state, workspace, target, key, id };
     state.wake.notify_one();
     let decision = decision.await.map_err(|_| "the request was dropped")?;
     Ok(result(&input, decision))
+}
+
+/// Claude gave up on a call (the human interrupted, or its timeout): dropping the answer's sender
+/// ends the waiting call, whose guard lifts the block.
+pub fn cancel(state: &AppState, workspace: &str, target: &Target, rpc_id: &Value) {
+    let mut pending = state.pending.lock().unwrap();
+    if let Some(waiting) = pending.get_mut(&key(workspace, target)) {
+        waiting.list.iter_mut().filter(|p| &p.rpc_id == rpc_id).for_each(|p| drop(p.answer.take()));
+    }
 }
 
 fn result(input: &Value, decision: Decision) -> String {
@@ -180,8 +219,8 @@ async fn answer(state: &AppState, workspace: &str, target: Target, decision: Dec
     target.resolve(&workspace)?;
     let sender = {
         let mut pending = state.pending.lock().unwrap();
-        let list = pending.get_mut(&key(&workspace.name, &target));
-        list.and_then(|list| list.iter_mut().find(|p| p.id == decision.id)).and_then(|p| p.answer.take())
+        let waiting = pending.get_mut(&key(&workspace.name, &target));
+        waiting.and_then(|w| w.list.iter_mut().find(|p| p.id == decision.id)).and_then(|p| p.answer.take())
     };
     // A request whose answer was taken is gone for the UI at once, so a second answer is 404.
     let sender = sender.ok_or(ApiError::not_found("permission request"))?;

@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use crate::{
     actions::set_status,
     config::Workspace,
-    launch,
+    launch, permissions,
     pipeline::Stage,
     plans,
     tmux, watch,
@@ -58,12 +58,19 @@ pub async fn pass(state: &AppState) {
 
 /// Session housekeeping. `ok` means the handler is done, so its session goes; a dead pane that
 /// never said so crashed, so the item is idle again; a `working` or `waiting: <what>` item with no
-/// session is idle too. Starting handlers and reacting to PRs is the column watchers' job.
+/// session is idle too. A permission block without its request (the backend restarted while it
+/// waited) counts as `working`. Starting handlers and reacting to PRs is the column watchers' job.
 async fn reap(state: &AppState, workspace: &Workspace, item: &Workitem, session: Option<&str>, dead: &std::collections::HashSet<String>) {
     let Some(path) = workitem::path(workspace, &item.dir) else {
         return;
     };
-    let status = item.agent_status.as_str();
+    let mut status = item.agent_status.as_str();
+    if status.starts_with(permissions::BLOCKED) && !permissions::pending(state, &workspace.name, &item.dir) {
+        status = "working";
+        if session.is_some() {
+            let _ = set_status(&path, status);
+        }
+    }
     match session {
         Some(name) if status == "ok" || (dead.contains(name) && !status.starts_with("blocked")) => {
             tmux::kill(state.tmux_socket.as_deref(), name).await;

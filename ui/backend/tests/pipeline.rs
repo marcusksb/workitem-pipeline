@@ -3167,6 +3167,52 @@ async fn a_request_whose_client_went_away_does_not_keep_the_item_blocked() {
 }
 
 #[tokio::test]
+async fn a_cancelled_request_lifts_the_block_and_the_earlier_status_comes_back() {
+    let w = world();
+    write_item(&w.ws, "T-94-perm", "in_development", "");
+    fs::write(w.ws.join("T-94-perm/workitem.md"), fs::read_to_string(w.ws.join("T-94-perm/workitem.md")).unwrap().replace("agent_status: ok", "agent_status: waiting: CI")).unwrap();
+    let call = ask_permission(&w, "/api/mcp/app/T-94-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "gh run watch" } }));
+    waiting_requests(&w, "app/T-94-perm", 1).await;
+    assert_eq!(status_of(&w, "T-94-perm"), "blocked: permission: Bash gh run watch");
+    let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2 } });
+    assert_eq!(mcp_at(&w, "/api/mcp/app/T-94-perm?chat=true", cancel).await.0, StatusCode::ACCEPTED);
+    assert_eq!(waiting_requests(&w, "app/T-94-perm", 1).await.len(), 1, "another call's id cancels nothing");
+    let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } });
+    assert_eq!(mcp_at(&w, "/api/mcp/app/T-94-perm?chat=true", cancel).await.0, StatusCode::ACCEPTED);
+    let (_, error) = call.await.unwrap();
+    assert!(error, "the cancelled call ends");
+    assert!(workitem_ui::permissions::requests(&w.state, "app/T-94-perm").is_empty());
+    assert_eq!(status_of(&w, "T-94-perm"), "waiting: CI", "the status the request replaced");
+}
+
+#[tokio::test]
+async fn while_requests_remain_the_status_names_one_that_waits() {
+    let w = world();
+    write_item(&w.ws, "T-95-perm", "in_development", "");
+    let first = ask_permission(&w, "/api/mcp/app/T-95-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "rm x" } }));
+    waiting_requests(&w, "app/T-95-perm", 1).await;
+    let second = ask_permission(&w, "/api/mcp/app/T-95-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
+    let ids = waiting_requests(&w, "app/T-95-perm", 2).await;
+    assert_eq!(status_of(&w, "T-95-perm"), "blocked: permission: Bash ls");
+    let uri = "/api/workitems/app/T-95-perm/chat/permission";
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"allow"}}"#, ids[1])).await.0, StatusCode::NO_CONTENT);
+    second.await.unwrap();
+    assert_eq!(status_of(&w, "T-95-perm"), "blocked: permission: Bash rm x");
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"allow"}}"#, ids[0])).await.0, StatusCode::NO_CONTENT);
+    first.await.unwrap();
+    assert_eq!(status_of(&w, "T-95-perm"), "ok", "the status before the first request");
+}
+
+#[tokio::test]
+async fn a_permission_block_without_its_request_is_reaped() {
+    let w = world();
+    write_item(&w.ws, "T-96-perm", "ready_for_development", "");
+    fs::write(w.ws.join("T-96-perm/workitem.md"), fs::read_to_string(w.ws.join("T-96-perm/workitem.md")).unwrap().replace("agent_status: ok", "agent_status: blocked: permission: Bash ls")).unwrap();
+    settle(&w).await;
+    assert_eq!(status_of(&w, "T-96-perm"), "ok", "the backend restarted while it waited, and no session is left");
+}
+
+#[tokio::test]
 async fn only_chat_sessions_get_the_permission_tool() {
     let w = world();
     write_item(&w.ws, "T-93-perm", "in_development", "");

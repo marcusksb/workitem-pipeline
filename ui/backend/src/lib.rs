@@ -64,7 +64,7 @@ pub struct AppState {
     /// Claude's `projects` folder, where the transcripts of runs are (`runs.rs`).
     pub claude_projects: Option<PathBuf>,
     /// Permission requests of chat sessions that wait for the human, by `permissions::key`.
-    pub pending: std::sync::Mutex<HashMap<String, Vec<permissions::Pending>>>,
+    pub pending: std::sync::Mutex<HashMap<String, permissions::Waiting>>,
 }
 
 impl AppState {
