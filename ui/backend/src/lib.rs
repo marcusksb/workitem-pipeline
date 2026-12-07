@@ -2,6 +2,7 @@ pub mod actions;
 pub mod api;
 pub mod auth;
 pub mod bkt;
+pub mod chat;
 pub mod config;
 pub mod dispatch;
 pub mod files;
@@ -130,6 +131,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/workitems/{workspace}/{dir}/action/{id}", post(actions::run_action))
         .route("/api/workitems/{workspace}/{dir}/remove", post(actions::remove))
         .route("/api/mcp/{workspace}/{dir}", post(questions::mcp).get(questions::mcp_stream))
+        .route("/api/workitems/{workspace}/{dir}/chat/message", post(chat::item_message))
+        .route("/api/workitems/{workspace}/{dir}/chat/interrupt", post(chat::item_interrupt))
+        .route("/api/plans/{workspace}/{id}/chat/message", post(chat::plan_message))
+        .route("/api/plans/{workspace}/{id}/chat/interrupt", post(chat::plan_interrupt))
         .route("/api/workspaces/{workspace}/create", post(actions::create))
         .route("/api/sessions/{workspace}/{name}", delete(api::kill_agent_session))
         .route("/api/plans/{workspace}/{id}", get(plans::plan).delete(plans::delete))
@@ -137,6 +142,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/workspaces/{workspace}/plans", post(plans::create))
         .route("/ws/terminal/{workspace}/{dir}", get(terminal::attach_item))
         .route("/ws/session/{workspace}/{name}", get(terminal::attach_agent))
+        .route("/ws/chat/{workspace}/{dir}", get(chat::item_stream))
+        .route("/ws/chat-plan/{workspace}/{id}", get(chat::plan_stream))
         .fallback(static_files::serve)
         .layer(middleware::from_fn_with_state(state.clone(), auth::guard))
         .with_state(state)

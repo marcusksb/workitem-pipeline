@@ -178,6 +178,7 @@ pub struct WorkspaceChange {
     #[serde(default, deserialize_with = "present")]
     agent: Option<Option<Agent>>,
     issue_tracker: Option<String>,
+    session_ui: Option<crate::config::SessionUi>,
     github_account: Option<String>,
     bkt_context: Option<String>,
 }
@@ -192,7 +193,7 @@ pub struct AgentChange {
     agent: Option<Agent>,
 }
 
-/// Sets the workspace's agent (decisions 39, 52, 56), issue tracker (62) and GitHub account (67),
+/// Sets the workspace's agent (decisions 39, 52, 56), issue tracker (62), session UI (105) and GitHub account (67),
 /// each only when given; an empty one (a `null` agent) clears it. Everything is checked before
 /// anything is written: a new GitHub account must be one gh is logged in to, and a new tracker
 /// must suit every board's `issue_project` and `issue_state`.
@@ -224,7 +225,7 @@ pub async fn update_workspace(
             return Err(bad(format!("these boards do not suit {tracker}; change their issue_project and issue_state first: {}", conflicts.join("; "))));
         }
     }
-    let change = crate::config::SettingsChange { agent: body.agent, issue_tracker: tracker, github_account: login, bkt_context: context };
+    let change = crate::config::SettingsChange { agent: body.agent, issue_tracker: tracker, session_ui: body.session_ui, github_account: login, bkt_context: context };
     let workspace = state.store.update(&name, change).map_err(bad)?.ok_or(ApiError::not_found("workspace"))?;
     // A fixed account starts the workspace again at once instead of on its next tick.
     let _ = crate::github::token(&state, &workspace).await;

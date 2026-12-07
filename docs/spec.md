@@ -17,7 +17,7 @@ The root is `~/.workitems-pipeline/` (`WORKITEM_UI_HOME`). It holds `config.toml
 - `boards/<board>.json`, plus `boards/<board>/{skills/,watch/,learnings.md}`.
 - `skills/`, `watch/`: workspace-level overrides.
 - `plans/<id>.md`: planning session records.
-- `workspace.toml` (optional): `agent`, `issue_tracker`, `github_account`, `bkt_context`, `[[watch]]`. An invalid file keeps its last valid version and shows an error in the header.
+- `workspace.toml` (optional): `agent`, `issue_tracker`, `session_ui`, `github_account`, `bkt_context`, `[[watch]]`. An invalid file keeps its last valid version and shows an error in the header.
 
 Handler skills and watch scripts resolve board first, then workspace, then bundled (`locate.rs`), so the UI's stage view shows the file that runs. Handler names are slugs (`[a-z0-9-]+`) resolved to `<name>/SKILL.md`.
 
@@ -69,7 +69,7 @@ PR hosts: everything that touches a PR goes through `bin/workitem_pr.py` (83): t
 
 ## Sessions
 
-Agents run interactively in tmux. The session is the lock: an item has at most one, `wi-<dir>`. Names are global; each session is tagged `@workitem_workspace` when created. Kinds:
+Agents run interactively in tmux; with `session_ui = "chat"` item and planning sessions of a Claude workspace run headless instead (below). The session is the lock: an item has at most one, `wi-<dir>`. Names are global; each session is tagged `@workitem_workspace` when created. Kinds:
 
 - **Item sessions** (`wi-<dir>`): stage handlers, PR fixers, Start session, Discuss brief. They start in the item's worktree (`<workspace>/.worktrees/<repo>-<dir>`, decision 80) when git has one, else in the repo (in the item folder on a board without repo), with `--add-dir` for the workspace (and the repo in a worktree). Env: `WORKITEM`, `WORKITEM_FILE`, `WORKITEM_WORKSPACE`, `WORKITEM_REPO`, and `WORKITEM_WORKTREE` on a board with a repo. A launcher var a session does not set is unset in it, never inherited from the tmux server (83). A stage's `model` becomes `--model`; the `model` of the action that starts the session overrides it for that session only (93).
   A Claude item session is started with `--session-id <uuid>`, tagged `@workitem_run <uuid>` by the tmux call that creates it, then recorded in `runs.jsonl` (95); other agent kinds are not recorded. A run is live while its session carries its id and its pane is alive.
@@ -77,6 +77,8 @@ Agents run interactively in tmux. The session is the lock: an item has at most o
 - **Create sessions** (`wi-new-<id>`): run `workitem-create` in the workspace folder with every board's repo added. Shown as toasts (75); items they write carry `created_by:`. A dead one is not reaped (its pane keeps the crash output); × on its *Ended* toast kills it (`DELETE /api/sessions/{workspace}/{name}`).
 - **Board fix sessions** (`wi-new-fix-<id>`, 85): *Fix with agent* on a board's problems panel (`POST /api/workspaces/{workspace}/boards/{board}/fix`, 409 without problems). Started and shown like create sessions (`purpose: fix` in `sessions` of `/api/state`); the prompt lists the board's current problems and the agent kills its session when done.
 - **Planning sessions** (`wi-plan-<id>`): a conversation with no item, in the workspace folder. The record `plans/<id>.md` (written only through `bin/workitem-plan-note`) is the source of truth; `bin/workitem-plan-guard` refuses edits outside the workspace folder and in its `.worktrees/`. `## Plan` is the record's last section and runs to the end, so a plan may hold `## ` headings (97). Resume continues the recorded agent session (36, 49).
+
+**Chat sessions** (105): `session_ui = "terminal" | "chat"` in `workspace.toml` (default `terminal`; `PUT /api/workspaces/{name}` with `session_ui`; in `workspaces` of `/api/state`). `chat` is refused while the workspace's effective agent is not Claude, and a session of another kind starts in the terminal anyway. It applies to sessions started afterwards, to item and planning sessions only (create and board-fix sessions stay terminal), and a resume stays headless. The session is the same tmux session, name, lock, `@workitem_run` tag and `runs.jsonl` line, but runs `claude -p --input-format stream-json --output-format stream-json --verbose --replay-user-messages` through `launch::LAUNCH_CHAT`: a `tail -n +1 -f` of the input file feeds its stdin through a FIFO, its stdout is appended to the output file, and the script kills `tail` when Claude returns, so the pane dies with the agent and the dispatcher reaps it as usual. The conversation is `<id>.in.jsonl` and `<id>.out.jsonl` (`<id>` the conversation id, also in the session's `@workitem_chat` option) in `<item>/chat/` or `plans/<plan id>.chat/`. The prompt is the first line of the input, as a stream-json user message, not an argument; the input is emptied at each start, the output is appended, and holds the whole conversation (user messages are echoed). The session's `--settings` has a `Stop` hook, `workitem-notify --turn-end`: the end of a turn is the wait for input, with the rules of a notification that is no prompt (`working` → `blocked: waiting for input`; `waiting:` left alone; a plan record `working` → `waiting`). A permission prompt is denied headless, so only what the settings allow (the item's `mcp__workitem` tools; a plan's helper and file edits) runs until a permission tool exists.
 
 Prompts: the launcher reads the handler's `SKILL.md` (front matter stripped) or the inline `prompt`, appends the stage block (item path, current stage, allowed next stages) and, for `develops` stages, `learnings: true` stages and fixers, the board's `learnings.md`. The prompt is one argv element, passed through a private temp file because tmux caps command length; never through a shell.
 
@@ -116,13 +118,14 @@ One workspace in view. The sidebar has the workspace switcher, Search ⌘K, boar
 
 Binds `127.0.0.1` (`WORKITEM_UI_HOST`), port 7373 (`WORKITEM_UI_PORT`). The Host header must be `127.0.0.1` or `localhost` with the server's port, or a name in `WORKITEM_UI_ALLOWED_HOSTS` (comma list of names, IPs or URLs such as `https://foo.bar.com`; only the name counts) with any port or none; remote access binds `0.0.0.0` and lists the machine's name there, or a reverse proxy's public URL, and the server prints one `#token=` URL per accepted name (a URL entry as given). Auth: a random token in `config.toml`; the printed `#token=` URL is posted once to `/api/login` for an `HttpOnly; SameSite=Strict` cookie. Scripts and the MCP server use `Authorization: Bearer <token>`. WebSockets also check that `Origin` is `http://` or `https://` plus the Host.
 
-The frontend polls; nothing is pushed. Routes (`lib.rs`):
+The frontend polls; the only things pushed are the terminal and chat WebSockets. Routes (`lib.rs`):
 
 - `GET /api/state`: `workspaces`, `pipelines`, `items`, `sessions` and `plans` in one response, the only list read (78, 86).
 - `POST /api/workspaces`, `PUT /api/workspaces/{name}`, `/api/agent`, boards (`POST`, `PUT`, `DELETE`), stages (`PUT`, `.../source`, `.../paused`), `.../learnings`.
-- `/api/workitems/{workspace}/{dir}` with actions `approve`, `reject`, `brief`, `frontmatter`, `clear-blocked`, `kill-session`, `start`, `run`, `fix`, `session`, `resume`, `discuss`, `action/{id}`, `remove`, plus `pr`, `runs`, `files`, `reveal`.
+- `/api/workitems/{workspace}/{dir}` with actions `approve`, `reject`, `brief`, `frontmatter`, `clear-blocked`, `kill-session`, `start`, `run`, `fix`, `session`, `resume`, `discuss`, `action/{id}`, `remove`, plus `pr`, `runs`, `files`, `reveal`, and `chat/message` (`{"text"}`) and `chat/interrupt` (204; 409 without a live chat session), which also exist under `/api/plans/{workspace}/{id}/chat/`.
 - `/api/workspaces/{workspace}/create`, `DELETE /api/sessions/{workspace}/{name}`, `/api/plans/{workspace}/{id}` (and `.../resume`, `POST /api/workspaces/{workspace}/plans`), `/api/mcp/{workspace}/{dir}`.
 - `/ws/terminal/{workspace}/{dir}`, `/ws/session/{workspace}/{name}`: `tmux attach` on a PTY; closing the socket keeps the session.
+- `/ws/chat/{workspace}/{dir}`, `/ws/chat-plan/{workspace}/{id}`: one text frame per line of the chat output file, from its start, then each line as Claude appends it; the live session's conversation, else the newest on disk. Same cookie and Origin checks as the terminal.
 
 `AppState.busy` serialises launches and dispatcher passes. Env: `WORKITEM_UI_HOME`, `_HOST`, `_ALLOWED_HOSTS`, `_PORT`, `_TMUX_SOCKET`, `_SKILLS` (default `~/.claude/skills`), `_CLAUDE`, `_GH`, `_BKT`, `_DISPATCH=off`.
 

@@ -7,7 +7,8 @@ use std::{
 use serde_json::json;
 
 use crate::{
-    config::{self, Agent, AgentKind, Workspace},
+    chat::{self, Chat},
+    config::{self, Agent, AgentKind, SessionUi, Workspace},
     git,
     locate::{self, Found},
     pipeline::{valid_board_name, Stage},
@@ -107,8 +108,10 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
     let cwd = resume.map_or(cwd, |record| PathBuf::from(&record.cwd));
     let agent = Some(state.store.agent_for(workspace)).filter(|a| resume.is_none() || a.kind == AgentKind::Claude).unwrap_or(Agent { kind: AgentKind::Claude, command: None });
     let program = program(state, &agent)?;
+    // Create and board-fix sessions stay in the terminal.
+    let chat_mode = matches!(scope, Scope::Item(_)) && headless(workspace, agent.kind);
     let (claude_settings, mcp): (OsString, _) = match &scope {
-        Scope::Item(place) => (state.skills_dir.join("workitem-pipeline/hooks.json").into(), Some(Mcp::new(state, workspace, place.dir))),
+        Scope::Item(place) => (item_settings(state, chat_mode)?, Some(Mcp::new(state, workspace, place.dir))),
         Scope::Workspace => (create_settings(state).into(), None),
     };
     let launch = Launch { dirs: &dirs, claude_settings, model: model.as_deref(), mcp: mcp.as_ref(), plan: false };
@@ -116,6 +119,9 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
     if agent.kind == AgentKind::Opencode {
         // The prompt follows as the flag's value.
         args.push("--prompt".into());
+    }
+    if chat_mode {
+        args.extend(CHAT_FLAGS.map(OsString::from));
     }
     // A Claude item session gets the id of its run, so its transcript can be found (decision 95).
     let run = match &scope {
@@ -133,7 +139,11 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
     // The session carries its run's id from its creation, so the Costs tab never takes a run for
     // ended while its session starts (decision 95).
     let tag = resume.map(|r| r.session_id.as_str()).or(run.as_ref().map(|(_, r)| r.session_id.as_str()));
-    start(state, session, workspace, &cwd, &env, &program, &args, prompt, tag).await?;
+    let chat = match (&scope, tag) {
+        (Scope::Item(place), Some(id)) if chat_mode => Some(Chat { dir: chat::item_dir(place.workspace, place.dir), id: id.to_string() }),
+        _ => None,
+    };
+    start(state, session, workspace, &cwd, &env, &program, &args, prompt, tag, chat.as_ref()).await?;
     if let (Some(record), Scope::Item(place)) = (resume, &scope) {
         crate::runs::reopen(&place.workspace.join(place.dir), &record.session_id);
     }
@@ -362,8 +372,13 @@ pub async fn spawn_plan(state: &AppState, session: &str, workspace: &Workspace, 
     let mut env = vec![format!("WORKITEM_PLAN={}", record.display()), format!("WORKITEM_WORKSPACE={}", workspace.dir.display()), CLAUDE_MD_OF_ADDED_DIRS.into()];
     let program = program(state, agent)?;
     let dirs = state.repos(workspace);
-    let launch = Launch { dirs: &dirs, claude_settings: plan_settings(state).into(), model: None, mcp: None, plan: true };
+    let chat_mode = headless(workspace, agent.kind);
+    let launch = Launch { dirs: &dirs, claude_settings: plan_settings(state, chat_mode).into(), model: None, mcp: None, plan: true };
     let mut args = agent_args(state, agent.kind, &launch, &mut env)?;
+    if chat_mode {
+        args.extend(CHAT_FLAGS.map(OsString::from));
+    }
+    let conversation_id = conversation_id(&conversation);
     let flags: Vec<OsString> = match (agent.kind, conversation) {
         (AgentKind::Claude, Conversation::New(Some(id))) => vec!["--session-id".into(), id.into()],
         (AgentKind::Claude, Conversation::Resume(id)) => vec!["--resume".into(), id.into()],
@@ -377,16 +392,33 @@ pub async fn spawn_plan(state: &AppState, session: &str, workspace: &Workspace, 
     if agent.kind == AgentKind::Opencode && prompt.is_some() {
         args.push("--prompt".into());
     }
-    start(state, session, workspace, &workspace.dir, &env, &program, &args, prompt, None).await
+    let chat = match (conversation_id, chat_mode) {
+        (Some(id), true) => Some(Chat { dir: chat::plan_dir(&workspace.dir, plan_id(record)), id: id.to_string() }),
+        _ => None,
+    };
+    start(state, session, workspace, &workspace.dir, &env, &program, &args, prompt, None, chat.as_ref()).await
+}
+
+/// The agent conversation's id when it is known at launch.
+fn conversation_id<'a>(conversation: &Conversation<'a>) -> Option<&'a str> {
+    match conversation {
+        Conversation::New(id) => *id,
+        Conversation::Resume(id) => Some(id),
+    }
+}
+
+/// `<id>` of a plan record `<workspace>/plans/<id>.md`.
+fn plan_id(record: &Path) -> &str {
+    record.file_stem().and_then(|s| s.to_str()).unwrap_or_default()
 }
 
 /// Inline `--settings` of a planning session: the helper and file edits run without asking, and
 /// the guard hook refuses every edit outside the workspace folder. `workitem-notify` sets the
 /// record `waiting` on a prompt; a typed prompt or a tool run (an approved permission prompt
 /// submits nothing) sets it back to `working`.
-fn plan_settings(state: &AppState) -> String {
+fn plan_settings(state: &AppState, chat: bool) -> String {
     let script = |name: &str| bin_script(state, name);
-    json!({
+    let mut settings = json!({
         "permissions": { "allow": [format!("Bash(python3 {}:*)", script("workitem-plan-note")), "Edit", "Write"] },
         "hooks": {
             "PreToolUse": [{ "matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": format!("python3 {}", shell_quote(&script("workitem-plan-guard"))) }] }],
@@ -394,8 +426,42 @@ fn plan_settings(state: &AppState) -> String {
             "UserPromptSubmit": hook(state, "workitem-plan-note", " --status working"),
             "PostToolUse": hook(state, "workitem-plan-note", " --status working"),
         }
-    })
-    .to_string()
+    });
+    if chat {
+        add_turn_end_hook(state, &mut settings);
+    }
+    settings.to_string()
+}
+
+/// Whether a session of `kind` in `workspace` runs as a chat session. Only Claude does: a
+/// workspace whose agent is not Claude (it may have changed since `session_ui` was set) runs the
+/// terminal.
+fn headless(workspace: &Workspace, kind: AgentKind) -> bool {
+    workspace.session_ui == SessionUi::Chat && kind == AgentKind::Claude
+}
+
+/// The flags that make Claude headless with a stream-json conversation on stdin and stdout
+/// (decision 105). `--verbose` is required with `-p` and stream-json output; user messages are
+/// echoed so the output file holds the whole conversation.
+const CHAT_FLAGS: [&str; 7] = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages"];
+
+/// A headless session never shows a prompt, so the Notification hook does not fire: the end of a
+/// turn is when it waits for input.
+fn add_turn_end_hook(state: &AppState, settings: &mut serde_json::Value) {
+    settings["hooks"]["Stop"] = hook(state, "workitem-notify", " --turn-end");
+}
+
+/// An item session's `--settings`: the bundled `hooks.json`, and for a chat session the same
+/// inline with the turn-end hook added.
+fn item_settings(state: &AppState, chat: bool) -> Result<OsString, String> {
+    let path = state.skills_dir.join("workitem-pipeline/hooks.json");
+    if !chat {
+        return Ok(path.into());
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut settings: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    add_turn_end_hook(state, &mut settings);
+    Ok(settings.to_string().into())
 }
 
 /// Inline `--settings` of a create session (decision 75): `workitem-notify` sets the session's
@@ -431,7 +497,7 @@ fn shell_quote(text: &str) -> String {
 /// workspace's GitHub token (decision 67) goes the same way into `GH_TOKEN`, so it is never in
 /// an argv; a workspace whose account cannot be read starts nothing.
 #[allow(clippy::too_many_arguments)]
-async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, env: &[String], program: &OsString, args: &[OsString], prompt: Option<&str>, run: Option<&str>) -> Result<(), String> {
+async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, env: &[String], program: &OsString, args: &[OsString], prompt: Option<&str>, run: Option<&str>, chat: Option<&Chat>) -> Result<(), String> {
     let token = crate::github::token(state, workspace).await?;
     let existing = tmux::sessions(state.tmux_socket.as_deref()).await;
     if let Some(other) = existing.iter().find(|s| s.name == session) {
@@ -450,8 +516,12 @@ async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Pat
     for var in OWN_VARS.iter().filter(|var| !env.iter().any(|e| e.split_once('=').is_some_and(|(name, _)| name == **var))) {
         command.args(["-u", var]);
     }
+    // A chat session's prompt is the first line of its input file, not an argument.
+    if let Some(chat) = chat {
+        chat.prepare(prompt)?;
+    }
     let token_file = token.map(|t| write_private(session, "token", &t)).transpose()?;
-    let file = match prompt.map(|text| write_private(session, "prompt", text)).transpose() {
+    let file = match prompt.filter(|_| chat.is_none()).map(|text| write_private(session, "prompt", text)).transpose() {
         Ok(file) => file,
         Err(e) => {
             token_file.iter().for_each(|f| drop(fs::remove_file(f)));
@@ -459,13 +529,20 @@ async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Pat
         }
     };
     let empty = PathBuf::new();
-    command.args(["/bin/sh", "-c", LAUNCH, "sh"]).arg(token_file.as_ref().unwrap_or(&empty)).arg(file.as_ref().unwrap_or(&empty));
+    command.args(["/bin/sh", "-c", if chat.is_some() { LAUNCH_CHAT } else { LAUNCH }, "sh"]).arg(token_file.as_ref().unwrap_or(&empty));
+    match chat {
+        Some(chat) => command.arg(chat.input()).arg(chat.output()),
+        None => command.arg(file.as_ref().unwrap_or(&empty)),
+    };
     command.arg(program).args(args);
     // Without a target, tmux tags the session of `$TMUX_PANE` when the backend runs inside tmux.
     // Not `={session}`: in the same command list that is resolved before the session exists.
     command.args([";", "set-option", "-t", session, tmux::WORKSPACE_OPTION]).arg(&workspace.dir);
     if let Some(id) = run {
         command.args([";", "set-option", "-t", session, tmux::RUN_OPTION, id]);
+    }
+    if let Some(chat) = chat {
+        command.args([";", "set-option", "-t", session, tmux::CHAT_OPTION, &chat.id]);
     }
     let output = command.output().await.map_err(|e| format!("cannot run tmux: {e}"));
     let failed = match &output {
@@ -491,6 +568,15 @@ async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Pat
 /// content as its last argument; each file is deleted once read. The trailing `x` keeps trailing
 /// newlines, which `$(...)` would strip.
 const LAUNCH: &str = r#"t=$1; f=$2; shift 2; if [ -n "$t" ]; then GH_TOKEN=$(cat -- "$t") || exit 1; rm -f -- "$t"; export GH_TOKEN; fi; [ -z "$f" ] && exec "$@"; p=$(cat -- "$f" && echo x) || exit 1; rm -f -- "$f"; exec "$@" "${p%x}""#;
+
+/// `sh -c LAUNCH_CHAT sh <token file> <input> <output> <agent> <args>...`: the token as in
+/// `LAUNCH`, then the agent with a `tail -f` of the input file on its stdin and its stdout
+/// appended to the output file. `tail` reads from the first line (`-n +1`; BSD `tail -f` alone
+/// starts at the last ten) and writes into a FIFO, since a plain pipe cannot tell the script which
+/// process to stop: `tail` only notices a closed pipe on its next write, so it would keep the
+/// pane alive after the agent exited, and nothing would reap the session. The script kills it
+/// when the agent returns (or the pane is hung up) and exits with the agent's status.
+const LAUNCH_CHAT: &str = r#"t=$1; in=$2; out=$3; shift 3; if [ -n "$t" ]; then GH_TOKEN=$(cat -- "$t") || exit 1; rm -f -- "$t"; export GH_TOKEN; fi; d=$(mktemp -d) || exit 1; mkfifo "$d/p" || exit 1; tail -n +1 -f "$in" > "$d/p" & tp=$!; trap 'kill $tp 2>/dev/null; rm -rf "$d"' EXIT HUP TERM; "$@" < "$d/p" >> "$out"; exit $?"#;
 
 static PROMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -827,6 +913,39 @@ mod tests {
 
     fn fixer_prompts(place: &Place, repo: &Path) -> Vec<String> {
         Fixer::ALL.iter().map(|&f| fix_prompt(place, repo, "#7", f, &bundled(f))).collect()
+    }
+
+    fn workspace(ui: SessionUi) -> Workspace {
+        Workspace { name: "w".into(), dir: "/w".into(), agent: None, issue_tracker: "jira".into(), session_ui: ui, github_account: None, bkt_context: None, watch: vec![], error: None }
+    }
+
+    #[test]
+    fn only_claude_in_a_chat_workspace_runs_headless() {
+        assert!(headless(&workspace(SessionUi::Chat), AgentKind::Claude));
+        assert!(!headless(&workspace(SessionUi::Terminal), AgentKind::Claude));
+        for kind in [AgentKind::Opencode, AgentKind::Pi, AgentKind::Omp] {
+            assert!(!headless(&workspace(SessionUi::Chat), kind), "{kind:?} falls back to the terminal");
+        }
+    }
+
+    #[test]
+    fn a_chat_session_gets_the_turn_end_hook_beside_the_item_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = config::Store::open(dir.path().join("home"), None).unwrap();
+        let mut state = AppState::new(store, 1);
+        state.skills_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills");
+        assert!(item_settings(&state, false).unwrap().to_string_lossy().ends_with("workitem-pipeline/hooks.json"), "a terminal session keeps the file");
+        let chat: serde_json::Value = serde_json::from_str(&item_settings(&state, true).unwrap().to_string_lossy()).unwrap();
+        assert!(chat["hooks"]["Notification"].is_array() && chat["permissions"]["allow"][0] == "mcp__workitem", "the item's own settings stay: {chat}");
+        assert!(chat["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("workitem-notify' --turn-end"), "{chat}");
+        let plan: serde_json::Value = serde_json::from_str(&plan_settings(&state, true)).unwrap();
+        assert!(plan["hooks"]["Stop"].is_array() && plan["hooks"]["PreToolUse"].is_array(), "{plan}");
+        assert!(serde_json::from_str::<serde_json::Value>(&plan_settings(&state, false)).unwrap()["hooks"]["Stop"].is_null());
+    }
+
+    #[test]
+    fn chat_flags_make_claude_headless_with_a_stream_json_conversation() {
+        assert_eq!(CHAT_FLAGS.join(" "), "-p --input-format stream-json --output-format stream-json --verbose --replay-user-messages");
     }
 
     #[test]

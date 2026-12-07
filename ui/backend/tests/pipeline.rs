@@ -10,6 +10,8 @@ use std::{
 use axum::{body::Body, http::{header, Request, StatusCode}};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
+use futures_util::StreamExt;
+use tokio_tungstenite::{connect_async, tungstenite::{client::IntoClientRequest, Message}};
 use workitem_ui::{config::Store, dispatch, router, AppState, Shared};
 
 mod common;
@@ -19,7 +21,9 @@ use common::{eventually, Tmux};
 const STUB: &str = r#"#!/bin/bash
 repo="$WORKITEM_REPO"
 file="$WORKITEM_FILE"
-{ echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --resume ] && echo "resume=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
+{ echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --resume ] && echo "resume=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; done; for f in "$@"; do case "$f" in -*) echo "flag=$f" ;; esac; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
+# Headless chat session: echoes every input line to stdout, as --replay-user-messages does, and ends on "quit".
+case " $* " in *" --input-format "*) while IFS= read -r line; do printf '%s\n' "$line"; case "$line" in *quit*) exit 0 ;; esac; done; exit 0 ;; esac
 [ -n "$WORKITEM" ] && echo "$PWD|$WORKITEM_REPO|$WORKITEM_WORKTREE" > "$LOGDIR/../cwd-$WORKITEM"
 if [ -n "$WORKITEM" ]; then
   stage=$(perl -ne 'print $1 if /^stage:\s*(\S+)/' "$file")
@@ -2888,4 +2892,160 @@ async fn item_sessions_get_the_questions_server_with_the_token_in_a_private_file
     let server = &config["mcpServers"]["workitem"];
     assert_eq!(server["url"], format!("http://127.0.0.1:{}/api/mcp/app/T-77-item", w.state.port));
     assert_eq!(server["headers"]["Authorization"], format!("Bearer {}", w.token));
+}
+
+/// The chat output file of the only conversation in `folder`.
+fn chat_out(folder: &Path) -> PathBuf {
+    let outs: Vec<PathBuf> = fs::read_dir(folder).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(".out.jsonl")).collect()).unwrap_or_default();
+    outs.into_iter().next().unwrap_or_else(|| folder.join("none"))
+}
+
+fn lines(path: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(path).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+/// Reads text frames from `socket` until `seen` holds `n` lines; fails after 5 seconds.
+async fn collect<S>(socket: &mut S, n: usize, seen: &mut Vec<String>) -> Result<(), tokio::time::error::Elapsed>
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while seen.len() < n {
+            if let Some(Ok(Message::Text(t))) = socket.next().await {
+                seen.push(t.to_string());
+            }
+        }
+    })
+    .await
+}
+
+/// Whether the session's pane has exited (`remain-on-exit` keeps it).
+fn pane_dead(w: &World, session: &str) -> bool {
+    let out = std::process::Command::new("tmux").args(["-L", &w.tmux.0, "list-panes", "-a", "-F", "#{session_name} #{pane_dead}"]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().any(|l| l == format!("{session} 1"))
+}
+
+async fn chat_workspace(w: &World) {
+    let (status, body) = put(w, "/api/workspaces/app", r#"{"session_ui":"chat"}"#).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""session_ui":"chat""#), "{body}");
+}
+
+#[tokio::test]
+async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agent() {
+    let w = world();
+    let dir = "T-50-chat";
+    // A stage without a handler watcher, so the dispatcher does not start the item again.
+    write_item(&w.ws, dir, "ready_for_development", "");
+    let (status, _) = put(&w, "/api/workspaces/app", r#"{"session_ui":"window"}"#).await;
+    assert!(status.is_client_error(), "an unknown value is refused");
+    chat_workspace(&w).await;
+    assert!(state(&w, "workspaces").await.contains(r#""session_ui":"chat""#));
+    let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"x"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "no session yet");
+    let (status, _) = post(&w, "/api/workitems/app/none/chat/interrupt", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"prompt":"x"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let out = || chat_out(&w.ws.join(dir).join("chat"));
+    eventually("the prompt came back on stdout", || !lines(&out()).is_empty()).await;
+    let first = &lines(&out())[0];
+    assert_eq!((first["type"].as_str(), first["message"]["role"].as_str()), (Some("user"), Some("user")));
+    assert!(first["message"]["content"].as_str().unwrap().contains("You are working on workitem T-50-chat"), "{first}");
+
+    let args = args_log(&w);
+    for flag in ["-p", "--input-format", "stream-json", "--output-format", "--verbose", "--replay-user-messages"] {
+        assert!(args.contains(&format!("flag={flag}\n")) || !flag.starts_with('-'), "{flag}: {args}");
+    }
+    assert!(args.contains("settings={") && args.contains("\"Stop\"") && args.contains("--turn-end"), "{args}");
+    assert!(!args.contains("last=You are working"), "the prompt is not an argument: {args}");
+    let id = out().file_name().unwrap().to_str().unwrap().strip_suffix(".out.jsonl").unwrap().to_string();
+    assert!(args.contains(&format!("session_id={id}")), "{args}");
+    let tag = std::process::Command::new("tmux").args(["-L", &w.tmux.0, "show-options", "-v", "-t", &format!("=wi-{dir}:"), "@workitem_chat"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&tag.stdout).trim(), id);
+
+    // A message and an interrupt are appended to the input and echoed by the stub.
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"second \"one\""}"#).await;
+    assert_eq!((status, body.as_str()), (StatusCode::NO_CONTENT, ""));
+    let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"  "}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/interrupt"), "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    eventually("message and interrupt arrived", || lines(&out()).len() == 3).await;
+    let all = lines(&out());
+    assert_eq!(all[1]["message"]["content"], "second \"one\"");
+    assert_eq!((all[2]["type"].as_str(), all[2]["request"]["subtype"].as_str()), (Some("control_request"), Some("interrupt")));
+
+    // The stream sends the history, then follows; a foreign Origin is refused.
+    let port = w.state.port;
+    let cookie = format!("wi_session={}", w.token);
+    let origin = format!("http://127.0.0.1:{port}");
+    let request = |origin: &str| {
+        let mut r = format!("ws://127.0.0.1:{port}/ws/chat/app/{dir}").into_client_request().unwrap();
+        r.headers_mut().insert(header::COOKIE, cookie.parse().unwrap());
+        r.headers_mut().insert(header::ORIGIN, origin.parse().unwrap());
+        r
+    };
+    assert!(connect_async(request("http://evil.example")).await.is_err());
+    let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
+    let mut seen: Vec<String> = vec![];
+    collect(&mut socket, 3, &mut seen).await.expect("history");
+    assert!(seen[1].contains("second"), "{seen:?}");
+    post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"live"}"#).await;
+    collect(&mut socket, 4, &mut seen).await.expect("a line appended later");
+    assert!(seen[3].contains("live"), "{seen:?}");
+
+    // The agent ends: tail must not keep the pane alive, so the session counts as dead and is reaped.
+    post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"quit"}"#).await;
+    eventually("the pane is dead", || pane_dead(&w, &format!("wi-{dir}"))).await;
+    let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"late"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a dead session takes no messages");
+    settle(&w).await;
+    assert!(!w.tmux.has(&format!("wi-{dir}")), "the dispatcher reaped it");
+    assert_eq!(field(&w.ws, dir, "agent_status"), "ok");
+    let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
+    let mut history = vec![];
+    collect(&mut socket, 5, &mut history).await.expect("an ended session's history stays readable");
+}
+
+#[tokio::test]
+async fn a_chat_planning_session_has_its_own_files_and_a_resume_replays_nothing() {
+    let w = world();
+    chat_workspace(&w).await;
+    let (status, body) = post(&w, "/api/workspaces/app/plans", r#"{"input":"plan the thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    let folder = w.ws.join("plans").join(format!("{id}.chat"));
+    eventually("the prompt came back", || !lines(&chat_out(&folder)).is_empty()).await;
+    assert!(lines(&chat_out(&folder))[0]["message"]["content"].as_str().unwrap().contains("plan the thing"));
+    assert!(args_log(&w).contains("\"Stop\""), "the plan settings carry the turn-end hook too");
+
+    let (status, _) = post(&w, &format!("/api/plans/app/{id}/chat/message"), r#"{"text":"quit"}"#).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    eventually("the pane is dead", || pane_dead(&w, &format!("wi-plan-{id}"))).await;
+    settle(&w).await;
+    assert!(fs::read_to_string(w.ws.join(format!("plans/{id}.md"))).unwrap().contains("status: ended"));
+    let before = lines(&chat_out(&folder)).len();
+    fs::write(w.ws.join(format!("plans/{id}.md")), fs::read_to_string(w.ws.join(format!("plans/{id}.md"))).unwrap().replace("agent_session: \n", "agent_session: 5555\n")).unwrap_or(());
+    let (status, body) = post(&w, &format!("/api/plans/app/{id}/resume"), "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the resumed session runs", || w.tmux.has(&format!("wi-plan-{id}"))).await;
+    let (status, _) = post(&w, &format!("/api/plans/app/{id}/chat/message"), r#"{"text":"again"}"#).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    eventually("only the new message was added", || lines(&chat_out(&folder)).len() == before + 1).await;
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "one conversation, two files");
+}
+
+#[tokio::test]
+async fn a_terminal_workspace_gets_no_chat_flags_and_no_chat_session() {
+    let w = world();
+    write_item(&w.ws, "T-51-term", "in_development", "");
+    let (status, _) = post(&w, "/api/workitems/app/T-51-term/session", r#"{"prompt":"hi"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    eventually("the agent ran", || args_log(&w).contains("argc=")).await;
+    assert!(!args_log(&w).contains("--input-format"));
+    let (status, _) = post(&w, "/api/workitems/app/T-51-term/chat/message", r#"{"text":"x"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a terminal session is no chat");
+    assert!(!w.ws.join("T-51-term/chat").exists());
 }

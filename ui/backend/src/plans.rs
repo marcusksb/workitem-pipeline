@@ -67,7 +67,7 @@ fn folder(workspace: &Path) -> PathBuf {
 }
 
 /// The record of plan `id`, if it exists.
-fn record(workspace: &Workspace, id: &str) -> Option<PathBuf> {
+pub(crate) fn record(workspace: &Workspace, id: &str) -> Option<PathBuf> {
     let path = folder(&workspace.dir).join(format!("{id}.md"));
     (valid_id(id) && path.is_file()).then_some(path)
 }
@@ -326,6 +326,7 @@ pub async fn delete(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
         tmux::kill(state.tmux_socket.as_deref(), &session).await;
     }
     fs::remove_file(&path).map_err(internal)?;
+    let _ = fs::remove_dir_all(crate::chat::plan_dir(&workspace.dir, &id));
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -83,6 +83,17 @@ impl Agent {
     }
 }
 
+/// How a workspace's item and planning sessions run (decision 105): `terminal`, the agent's own
+/// interface in tmux, or `chat`, headless Claude with its conversation in files. Applies to the
+/// sessions started after the change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionUi {
+    #[default]
+    Terminal,
+    Chat,
+}
+
 /// A folder in `<root>/workspaces/` (decision 44): its items, boards, skills, watch scripts and plans.
 #[derive(Clone, Serialize)]
 pub struct Workspace {
@@ -95,6 +106,9 @@ pub struct Workspace {
     pub agent: Option<Agent>,
     /// `jira` or `github` (decision 62), from `workspace.toml`; `jira` when it names none.
     pub issue_tracker: String,
+    /// How item and planning sessions run (decision 105), from `workspace.toml`; `terminal` when
+    /// it names none.
+    pub session_ui: SessionUi,
     /// The gh login whose token every process of the workspace gets (decision 67); gh's active
     /// account when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,6 +145,8 @@ struct Settings {
     agent: Option<Agent>,
     #[serde(default)]
     issue_tracker: Option<String>,
+    #[serde(default)]
+    session_ui: Option<SessionUi>,
     #[serde(default)]
     github_account: Option<String>,
     #[serde(default)]
@@ -275,6 +291,7 @@ impl Store {
             dir,
             agent: settings.agent,
             issue_tracker: settings.issue_tracker.unwrap_or_else(|| ISSUE_TRACKERS[0].into()),
+            session_ui: settings.session_ui.unwrap_or_default(),
             github_account: settings.github_account,
             bkt_context: settings.bkt_context,
             watch: settings.watch,
@@ -370,11 +387,26 @@ impl Store {
         if let Some(error) = workspace.error {
             return Err(format!("fix workspace.toml first: {error}"));
         }
+        // Chat runs Claude only. The agent that applies is the one this change leaves.
+        let kind = match &agent {
+            Some(agent) => agent.as_ref().map(|a| a.kind),
+            None => workspace.agent.as_ref().map(|a| a.kind),
+        }
+        .or_else(|| self.default_agent().map(|a| a.kind))
+        .unwrap_or_default();
+        if change.session_ui.unwrap_or(workspace.session_ui) == SessionUi::Chat && kind != AgentKind::Claude {
+            return Err(format!("chat sessions need the Claude agent, not {}", kind.name()));
+        }
         let path = workspace.dir.join("workspace.toml");
         let mut table: toml::Table = fs::read_to_string(&path).ok().map(|t| t.parse()).transpose().map_err(|e: toml::de::Error| e.to_string())?.unwrap_or_default();
         match agent {
             Some(None) => drop(table.remove("agent")),
             Some(Some(agent)) => drop(table.insert("agent".into(), toml::Value::try_from(agent).map_err(|e| e.to_string())?)),
+            None => {}
+        }
+        match change.session_ui {
+            Some(SessionUi::Terminal) => drop(table.remove("session_ui")),
+            Some(SessionUi::Chat) => drop(table.insert("session_ui".into(), "chat".into())),
             None => {}
         }
         for (key, value) in [("issue_tracker", tracker), ("github_account", login), ("bkt_context", context)] {
@@ -394,6 +426,7 @@ impl Store {
 pub struct SettingsChange<'a> {
     pub agent: Option<Option<Agent>>,
     pub issue_tracker: Option<&'a str>,
+    pub session_ui: Option<SessionUi>,
     pub github_account: Option<&'a str>,
     pub bkt_context: Option<&'a str>,
 }
@@ -563,6 +596,37 @@ mod tests {
         let file = dir.path().join("workspaces/app/workspace.toml");
         fs::write(&file, "issue_tracker = \"linear\"\n").unwrap();
         assert!(store.workspace("app").unwrap().error.unwrap().contains("issue_tracker 'linear'"));
+    }
+
+    #[test]
+    fn session_ui_defaults_to_terminal_persists_and_needs_claude() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_path_buf(), None).unwrap();
+        store.add_workspace("app").unwrap();
+        assert_eq!(store.workspace("app").unwrap().session_ui, SessionUi::Terminal);
+        let chat = |ui| SettingsChange { session_ui: Some(ui), ..Default::default() };
+        let app = store.update("app", chat(SessionUi::Chat)).unwrap().unwrap();
+        assert_eq!(app.session_ui, SessionUi::Chat);
+        assert!(fs::read_to_string(dir.path().join("workspaces/app/workspace.toml")).unwrap().contains("session_ui = \"chat\""));
+        assert_eq!(Store::open(dir.path().to_path_buf(), None).unwrap().workspace("app").unwrap().session_ui, SessionUi::Chat);
+        store.set_agent("app", claude("/bin/sh")).unwrap();
+        assert_eq!(store.workspace("app").unwrap().session_ui, SessionUi::Chat, "other keys do not touch it");
+
+        let omp = Agent { kind: AgentKind::Omp, command: Some("/bin/sh".into()) };
+        let err = store.set_agent("app", Some(omp.clone())).err().unwrap();
+        assert!(err.contains("chat sessions need the Claude agent"), "{err}");
+        assert_eq!(store.workspace("app").unwrap().agent, claude("/bin/sh"), "a refused change writes nothing");
+        store.set_default_agent(Some(omp.clone())).unwrap();
+        assert!(store.update("app", chat(SessionUi::Chat)).is_ok(), "the workspace's own Claude agent applies");
+        assert!(store.set_agent("app", None).is_err(), "clearing it leaves the default omp");
+        store.update("app", chat(SessionUi::Terminal)).unwrap();
+        assert!(store.set_agent("app", None).is_ok(), "terminal runs any kind");
+        assert!(store.update("app", chat(SessionUi::Chat)).err().unwrap().contains("not omp"), "the default agent applies when the workspace has none");
+        assert!(!fs::read_to_string(dir.path().join("workspaces/app/workspace.toml")).unwrap().contains("session_ui"), "terminal removes the key");
+
+        let file = dir.path().join("workspaces/app/workspace.toml");
+        fs::write(&file, "session_ui = \"window\"\n").unwrap();
+        assert!(store.workspace("app").unwrap().error.is_some(), "an unknown value is a file error");
     }
 
     #[test]
