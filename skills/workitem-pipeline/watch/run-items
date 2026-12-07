@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Column watcher for a stage with a handler: start the handler for each idle item.
 
-  run-items [--max-attempts 3] [--max-running N]
+  run-items [--max-attempts 3] [--max-running N] [--progress <key>]
 
 An item gets its handler when its agent_status is ok, it has no session (WORKITEM_BUSY lists the
 items that do), and the stage's `when` values (WORKITEM_WHEN, JSON) match its frontmatter. With
 WORKITEM_ONCE=1 it starts at most once per entry into the stage. After --max-attempts starts the
 item is set to blocked. The handler itself is started by workitem-run-item. The attempts are kept
 in the item's frontmatter as handler_attempts, and workitem-move clears them when the item changes
-stage, so an item that comes back starts over. With --max-running N it starts nothing while N
+stage, so an item that comes back starts over. With --progress <key> a start records the item's
+`<key>` as handler_progress, and when `<key>` differs at the next start the handler got somewhere
+(a planned hand-over to a fresh session, not a crash), so the attempts start over from 0. With --max-running N it starts nothing while N
 items of the stage are `working` with a live session.
 """
 import json, os, subprocess, sys
@@ -34,6 +36,7 @@ def main(argv):
     opts = dict(zip(argv[::2], argv[1::2]))
     max_attempts = int(opts.get("--max-attempts", 3))
     max_running = int(opts["--max-running"]) if "--max-running" in opts else None
+    progress_key = opts.get("--progress")
     stage = os.environ["WORKITEM_STAGE"]
     once = os.environ.get("WORKITEM_ONCE") == "1"
     when = json.loads(os.environ.get("WORKITEM_WHEN") or "{}")
@@ -53,12 +56,15 @@ def main(argv):
         attempts = int(fields.get("handler_attempts") or 0)
         if item["agent_status"] != "ok" or name in busy or (once and attempts > 0):
             continue
+        progress = fields.get(progress_key, "") if progress_key else ""
+        if progress_key and progress != fields.get("handler_progress", ""):
+            attempts = 0
         if any(fields.get(key) != wanted for key, wanted in when.items()):
             continue
         if attempts >= max_attempts:
             set_status(path, f"blocked: max attempts reached in stage {stage}")
             continue
-        set_fields(path, {"handler_attempts": attempts + 1})
+        set_fields(path, {"handler_attempts": attempts + 1, **({"handler_progress": progress} if progress_key else {})})
         result = subprocess.run([run_item, name], capture_output=True, text=True, env=os.environ)
         if result.returncode == 0:
             running += 1

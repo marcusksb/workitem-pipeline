@@ -174,9 +174,10 @@ class WorkitemMoveTest(unittest.TestCase):
 
     def test_a_new_stage_starts_the_handler_attempts_over(self):
         self.named_board("dev", stages=[{"name": "idea", "next": ["build"]}, {"name": "build"}])
-        self.write("idea", extra="handler_attempts: 2\n")
+        self.write("idea", extra="handler_attempts: 2\nhandler_progress: 1\n")
         self.assertEqual(self.run_move(str(self.item), "build").returncode, 0)
         self.assertNotIn("handler_attempts", (self.item / "workitem.md").read_text())
+        self.assertNotIn("handler_progress", (self.item / "workitem.md").read_text())
         self.assertIn("stage: build", (self.item / "workitem.md").read_text())
 
     def test_a_move_and_a_board_switch_stamp_when_the_item_entered_the_stage(self):

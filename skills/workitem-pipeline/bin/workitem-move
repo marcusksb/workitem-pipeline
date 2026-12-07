@@ -242,10 +242,11 @@ def enter(path, text, fields, board, stage, extra=None):
         unmet = requirement_problem(key, wanted, fields, text, board["brief_sections"], path)
         if unmet:
             fail(f"'{stage}' requires {unmet}")
-    # A new stage starts its handler's attempts over (see watch/run-items); `stage_entered_at` is
+    # A new stage starts its handler's attempts and progress over (see watch/run-items); `stage_entered_at` is
     # what `age-out --in-stage` measures from (decision 98).
     entered = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     set_fields(path, {"stage": stage, "stage_entered_at": entered, "agent_status": "ok", "handler_attempts": None,
+                      "handler_progress": None,
                       **stages[stage].get("on_enter", {}), **(extra or {})})
     if stages[stage].get("issue_state"):
         move_issue(path, stages[stage]["issue_state"])
