@@ -22,17 +22,18 @@ export function NeedsInput({ items, pipelines, workspace, selected, onSelect }: 
     { key: "follow-ups", title: "Open follow-ups", items: sections.followUps },
   ];
   return (
-    <div data-view="board" className="board group/board flex max-w-[720px] flex-col gap-4">
-      <h1 className="text-lg font-semibold">Needs input</h1>
+    <div className="needs-input flex max-w-[720px] flex-col gap-4">
+      <h2 className="text-lg font-semibold">Needs input</h2>
       {groups.map(({ key, title, items: inSection }) => (
-        <section key={key} className="column flex flex-col gap-1.5 rounded-[10px] bg-[color-mix(in_srgb,var(--foreground)_4%,var(--background))] p-1.5" data-section={key} aria-labelledby={`needs-input-${key}`}>
-          <h2 id={`needs-input-${key}`} className="flex min-h-8 items-center gap-2 pl-1.5 text-[15px] font-semibold">
+        <section key={key} className="needs-input-section flex flex-col gap-1.5 rounded-[10px] bg-[color-mix(in_srgb,var(--foreground)_4%,var(--background))] p-1.5" data-section={key} aria-labelledby={`needs-input-${key}`}>
+          <h3 id={`needs-input-${key}`} className="flex min-h-8 items-center gap-2 pl-1.5 text-[15px] font-semibold">
             {title}
             <span className="text-xs font-normal text-muted-foreground">{inSection.length}</span>
-          </h2>
+          </h3>
           {inSection.length === 0 && <p className="pl-1.5 pb-1 text-[15px] text-muted-foreground">None</p>}
           {inSection.map((item) => {
             const board = shownBoard(item, pipelines);
+            const parent = item.parent ? items.find((p) => p.workspace === item.workspace && p.dir === item.parent) : undefined;
             return (
               <Card
                 key={itemKey(item)}
@@ -43,6 +44,7 @@ export function NeedsInput({ items, pipelines, workspace, selected, onSelect }: 
                 waitsOn={openDependencies(item, items, pipelines)}
                 onDependencies={() => onSelect(item, "dependencies")}
                 onFollowUps={() => onSelect(item, "follow-ups")}
+                onParent={parent ? () => onSelect(parent) : undefined}
                 where={stageTitle(item, pipelines)}
                 boardHeader={{ label: boardLabel(pipelines, item.workspace, board), color: colors[board] }}
               />

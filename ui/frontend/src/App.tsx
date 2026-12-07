@@ -172,7 +172,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [detailOpen, route, workspace, dirtyEdit]);
+  }, [detailOpen, route, workspace, dirtyEdit, pipelines]);
   const itemPanel = useLeaving(selected);
   const planPanel = useLeaving(selectedPlan);
   const shown = (items ?? []).filter((item) => item.workspace === workspace);
