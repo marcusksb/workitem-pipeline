@@ -475,6 +475,33 @@ test("the selected workspace stays in the URL and survives a reload", async ({ p
   await expect(page.locator(".board")).toContainText("Demo blocked item");
 });
 
+test("Active Items has the Board and List views and comes back when its workspace does", async ({ page }) => {
+  await page.goto(base);
+  await page.getByRole("button", { name: /Active Items/ }).click();
+  const columns = page.locator('.active-items [data-view]');
+  await expect(columns).toHaveAttribute("data-view", "board");
+  await expect(columns.locator("section[data-section]")).toHaveCount(3);
+  const view = page.getByRole("group", { name: "View" });
+  await view.getByRole("button", { name: "list" }).click();
+  await expect(columns).toHaveAttribute("data-view", "list");
+  await view.getByRole("button", { name: "board" }).click();
+
+  const switcher = page.getByRole("button", { name: /^Workspace/ });
+  await switcher.click();
+  await page.getByRole("menuitemradio", { name: "other" }).click();
+  await expect(page).toHaveURL(/#\?workspace=other$/);
+  await expect(page.locator(".active-items")).toHaveCount(0);
+  await switcher.click();
+  await page.getByRole("menuitemradio", { name: "demo" }).click();
+  await expect(page.locator('section[data-section="blocked"]')).toContainText("Demo blocked item");
+
+  // A board tab is what the workspace opens on next.
+  await page.getByRole("tablist", { name: "Boards" }).getByRole("tab", { name: /research/ }).click();
+  await page.goto(`${base.split("#")[0]}#?workspace=demo`);
+  await expect(page.locator(".board")).toContainText("Research item");
+  await expect(page.locator(".active-items")).toHaveCount(0);
+});
+
 test("a card that waits on an unmerged item opens its Depends on tab, which opens the dependency on its own board", async ({ page }) => {
   await page.goto(base);
   await expect(page.locator(".board")).toContainText("Demo blocked item");

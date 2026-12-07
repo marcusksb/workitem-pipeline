@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "rea
 import { api } from "./api";
 import { Board } from "./Board";
 import { ActiveItems } from "./ActiveItems";
-import { Action, boardNames, itemKey, parseBoards, pickBoard, shownBoard } from "./boardState";
+import { Action, boardNames, itemKey, parseBoards, parseWorkspaces, pickBoard, shownBoard } from "./boardState";
 import { DetailPanel } from "./DetailPanel";
 import { ActivityToasts } from "./ActivityToasts";
 import { Login } from "./Login";
@@ -98,6 +98,16 @@ function storedBoards(): Record<string, string> {
   }
 }
 
+const ACTIVE_ITEMS_KEY = "workload.activeItems";
+
+function storedActiveItems(): string[] {
+  try {
+    return parseWorkspaces(localStorage.getItem(ACTIVE_ITEMS_KEY));
+  } catch {
+    return [];
+  }
+}
+
 function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [route, setRoute] = useState<Route>(readRoute);
   // One snapshot of everything the board shows, so its parts never disagree.
@@ -181,19 +191,23 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const boardsInView = boardNames(pipelines, inView);
   // Read on navigation only, so a board picked in another tab does not swap this one's board on a re-render.
   const remembered = useMemo(() => (workspace ? storedBoards()[workspace] : undefined), [workspace, route.board]);
-  const activeItems = !!route.activeItems && boardsInView.length > 0;
+  const rememberedActiveItems = useMemo(() => !!workspace && storedActiveItems().includes(workspace), [workspace, route.board, route.activeItems]);
+  // Like the board: the URL's choice, else what this workspace showed last.
+  const activeItems = (!!route.activeItems || (!route.board && rememberedActiveItems)) && boardsInView.length > 0;
   const pickedBoard = pickBoard(route.board, remembered, boardsInView);
   // The Active Items page has no board: the top bar and the sidebar show none.
   const activeBoard = activeItems ? undefined : pickedBoard;
-  // The board on screen is the one this workspace opens on next time.
+  // The board, or the Active Items page, on screen is what this workspace opens on next time.
   useEffect(() => {
     if (!workspace || !pickedBoard) return;
     try {
       localStorage.setItem(BOARDS_KEY, JSON.stringify({ ...storedBoards(), [workspace]: pickedBoard }));
+      const others = storedActiveItems().filter((name) => name !== workspace);
+      localStorage.setItem(ACTIVE_ITEMS_KEY, JSON.stringify(activeItems ? [...others, workspace] : others));
     } catch {
       // the choice just is not remembered
     }
-  }, [workspace, pickedBoard]);
+  }, [workspace, pickedBoard, activeItems]);
   /** Opens an item in its workspace, switching to its board only when another one is on screen
    * and its parent is not on this one (children are shown under their parent too). The Active Items
    * page stays for any item of the current workspace. */
@@ -257,6 +271,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
           workspace={workspaces?.find((w) => w.name === workspace)}
           pipelines={pipelines}
           board={activeBoard}
+          activeItems={activeItems}
           view={view}
           onView={chooseView}
           onSearch={() => setSearching(true)}
@@ -278,7 +293,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
         <main className="relative flex min-h-0 flex-1">
           <div className="min-w-0 flex-1 overflow-auto px-6 py-4 max-md:px-4">
             {activeItems && workspace ? (
-              <ActiveItems items={shown} pipelines={pipelines} workspace={workspace} selected={selected && itemKey(selected)} onSelect={open} />
+              <ActiveItems items={shown} pipelines={pipelines} workspace={workspace} view={view} selected={selected && itemKey(selected)} onSelect={open} />
             ) : (
               <Board items={shown} pipelines={pipelines} workspaces={inView} board={activeBoard} view={view} selected={selected && itemKey(selected)} onSelect={open} showWorkspace={false} sessions={sessions} onChanged={reload} />
             )}

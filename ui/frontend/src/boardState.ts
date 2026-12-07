@@ -121,6 +121,16 @@ export function parseBoards(raw: string | null): Record<string, string> {
   }
 }
 
+/** The workspaces that last showed the Active Items page, from their stored JSON; anything but an array of strings reads as none. */
+export function parseWorkspaces(raw: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((name): name is string => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Board names of `workspaces`, by name. */
 export function boardNames(pipelines: Pipelines | undefined, workspaces: string[]): string[] {
   const names = new Set<string>();

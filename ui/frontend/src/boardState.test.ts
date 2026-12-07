@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, pickBoard, byStage, columnsFor, isBlocked, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
+import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -478,6 +478,20 @@ describe("parseBoards", () => {
     expect(parseBoards("[1]")).toEqual({});
     expect(parseBoards("null")).toEqual({});
     expect(parseBoards('{"w1":"b","w2":3}')).toEqual({ w1: "b" });
+  });
+});
+
+describe("parseWorkspaces", () => {
+  it("reads the stored workspace names", () => {
+    expect(parseWorkspaces('["w1","w2"]')).toEqual(["w1", "w2"]);
+  });
+
+  it("reads nothing, a corrupt value or a non-array as none and drops non-string entries", () => {
+    expect(parseWorkspaces(null)).toEqual([]);
+    expect(parseWorkspaces("[oops")).toEqual([]);
+    expect(parseWorkspaces('{"w1":"b"}')).toEqual([]);
+    expect(parseWorkspaces("null")).toEqual([]);
+    expect(parseWorkspaces('["w1",3]')).toEqual(["w1"]);
   });
 });
 

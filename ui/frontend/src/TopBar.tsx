@@ -17,6 +17,8 @@ type Props = {
   pipelines: Pipelines | undefined;
   /** The board on screen. */
   board: string | undefined;
+  /** The Active Items page is on screen; it has no board but the same Board / List toggle. */
+  activeItems: boolean;
   view: View;
   onView: (view: View) => void;
   onSearch: () => void;
@@ -35,7 +37,7 @@ type Props = {
 };
 
 /** The bar above the board: which board and repo, Search, Board or List, New workitem, Board settings, and the light/dark toggle. */
-export function TopBar({ workspace, pipelines, board, view, onView, onSearch, error, creating, onCreating, onCreated, boardItems, onBoardChanged, onBoardDeleted }: Props) {
+export function TopBar({ workspace, pipelines, board, activeItems, view, onView, onSearch, error, creating, onCreating, onCreated, boardItems, onBoardChanged, onBoardDeleted }: Props) {
   const [editing, setEditing] = useState(false);
   const theme = useTheme();
   const themeLabel = theme.dark ? "Switch to light mode" : "Switch to dark mode";
@@ -58,7 +60,7 @@ export function TopBar({ workspace, pipelines, board, view, onView, onSearch, er
         Search
         <kbd className="rounded border border-border px-1 font-sans text-[13px]">{isMac ? "⌘" : "Ctrl+"}K</kbd>
       </Button>
-      {board && (
+      {(board || activeItems) && (
         <div role="group" aria-label="View" className="flex rounded-[7px] bg-muted p-0.5">
           {(["board", "list"] as const).map((v) => (
             <Button

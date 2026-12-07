@@ -164,7 +164,7 @@ export function Card({ item, selected, onSelect, showWorkspace, waitsOn, onDepen
       }}
     >
       {boardHeader && (
-        <div className="-mx-3 -mt-2.5 flex min-w-0 items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+        <div className="-mx-3 -mt-2.5 flex min-w-0 items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs text-muted-foreground group-data-[view=list]/board:-mt-2 group-data-[view=list]/board:basis-[calc(100%+1.5rem)]">
           <span className="flex size-4 flex-none items-center justify-center rounded-[4px]" style={{ color: boardHeader.color, backgroundColor: `color-mix(in srgb, ${boardHeader.color} 16%, transparent)` }}>
             <IconBoard />
           </span>
