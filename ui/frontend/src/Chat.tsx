@@ -98,7 +98,7 @@ export function Chat({ target }: { target: ChatTarget }) {
         }}
       >
         {state.turns.map((turn, index) => (
-          <TurnView key={index} turn={turn} running={state.running} onRun={(command) => void send(runRequest(command))} />
+          <TurnView key={index} turn={turn} first={index === 0} running={state.running} onRun={(command) => void send(runRequest(command))} />
         ))}
         {state.requests.map((request) => (
           <RequestCard key={request.id} request={request} target={target} onError={setError} />
@@ -111,7 +111,19 @@ export function Chat({ target }: { target: ChatTarget }) {
   );
 }
 
-function TurnView({ turn, running, onRun }: { turn: Turn; running: boolean; onRun: (command: string) => void }) {
+function TurnView({ turn, first, running, onRun }: { turn: Turn; first: boolean; running: boolean; onRun: (command: string) => void }) {
+  // The first message is the session's launch prompt (the stage instructions): long, and rarely read.
+  if (turn.kind === "user" && first) {
+    return (
+      <details className="rounded-md border border-border bg-card text-[13px]">
+        <summary className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 select-none">
+          <span className="font-semibold">Session prompt</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{turn.text.split("\n", 1)[0]}</span>
+        </summary>
+        <pre className={cn(pre, "m-2.5 mt-0 max-h-96")}>{turn.text}</pre>
+      </details>
+    );
+  }
   if (turn.kind === "user") {
     return (
       <div className="flex justify-end">
@@ -283,14 +295,14 @@ function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text
     void onSend(sent).then((ok) => ok || setText((current) => current || sent));
   };
   return (
-    <div className="flex items-end gap-2">
+    <div className="flex items-end gap-2 rounded-lg border border-border bg-card p-2 shadow-sm focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
       <textarea
         ref={area}
-        rows={1}
+        rows={2}
         value={text}
         aria-label="Message"
         placeholder="Message the agent (Enter sends, Shift+Enter for a new line)"
-        className="min-h-9 flex-1 resize-none rounded-md border border-border bg-card px-3 py-2 text-[15px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
+        className="min-h-14 flex-1 resize-none bg-transparent px-1 py-1 text-[15px] outline-none"
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (inputKey(event.nativeEvent) !== "send") return;
