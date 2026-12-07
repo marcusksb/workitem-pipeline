@@ -70,11 +70,11 @@ describe("routeHash", () => {
   });
 });
 
-describe("active-items", () => {
+describe("page=active", () => {
   it("round-trips next to a workspace and an item", () => {
     const route = { item: { workspace: "app", dir: "x-1" }, tab: "follow-ups" as const, activeItems: true };
-    expect(routeHash(route)).toBe("#app/x-1/follow-ups?active-items=1");
+    expect(routeHash(route)).toBe("#app/x-1/follow-ups?page=active");
     expect(readRoute(routeHash(route))).toEqual(route);
-    expect(readRoute("#?workspace=app&active-items=1")).toEqual({ workspace: "app", activeItems: true });
+    expect(readRoute("#?workspace=app&page=active")).toEqual({ workspace: "app", activeItems: true });
   });
 });
