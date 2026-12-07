@@ -293,10 +293,10 @@ test("a workspace's boards are tabs in the sidebar and the chosen board stays in
   await expect(page.locator('.column[data-stage="backlog"]')).toHaveCount(0);
 });
 
-test("Needs input lists blocked items and follow-ups of every board and leaves with a board tab", async ({ page }) => {
+test("Active Items lists blocked items and follow-ups of every board and leaves with a board tab", async ({ page }) => {
   await page.goto(base);
-  await page.getByRole("button", { name: /Needs input/ }).click();
-  await expect(page).toHaveURL(/needs-input=1/);
+  await page.getByRole("button", { name: /Active Items/ }).click();
+  await expect(page).toHaveURL(/active-items=1/);
   await expect(page.getByRole("tab", { selected: true })).toHaveCount(0);
   const blocked = page.locator('section[data-section="blocked"]');
   const card = blocked.locator(".card", { hasText: "Demo blocked item" });
@@ -306,9 +306,9 @@ test("Needs input lists blocked items and follow-ups of every board and leaves w
   await expect(page.locator('section[data-section="follow-ups"]').locator(".card", { hasText: "Merged with follow-ups" })).toBeVisible();
   // An opened item keeps the page; a board tab leaves it.
   await card.click();
-  await expect(page).toHaveURL(/#demo\/T-1-demo\?.*needs-input=1/);
+  await expect(page).toHaveURL(/#demo\/T-1-demo\?.*active-items=1/);
   await page.getByRole("tablist", { name: "Boards" }).getByRole("tab", { name: /research/ }).click();
-  await expect(page).not.toHaveURL(/needs-input/);
+  await expect(page).not.toHaveURL(/active-items/);
   await expect(page.locator(".column", { hasText: "idea" })).toContainText("Research item");
 });
 

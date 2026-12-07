@@ -1,9 +1,9 @@
 /** Hash routes: `#<workspace>/<dir>[/<tab>]` for the detail panel, `?workspace=<name>&board=<name>` for the workspace and the board
- * shown (`needs-input=1` instead of a board: the Needs input page), `?plan=<workspace>/<id>` for an open planning session (instead of an item). `workspace=` is left out when the item or
+ * shown (`active-items=1` instead of a board: the Active Items page), `?plan=<workspace>/<id>` for an open planning session (instead of an item). `workspace=` is left out when the item or
  * plan already names it. */
 
 export type Tab = "brief" | "info" | "follow-ups" | "files" | "pr" | "dependencies" | "children" | "terminal" | "costs";
-export type Route = { item?: { workspace: string; dir: string }; tab?: Tab; workspace?: string; board?: string; needsInput?: boolean; plan?: { workspace: string; id: string } };
+export type Route = { item?: { workspace: string; dir: string }; tab?: Tab; workspace?: string; board?: string; activeItems?: boolean; plan?: { workspace: string; id: string } };
 
 const TABS: Tab[] = ["brief", "info", "follow-ups", "files", "pr", "dependencies", "children", "terminal", "costs"];
 
@@ -16,7 +16,7 @@ export function readRoute(hash: string = location.hash): Route {
   if (workspace) route.workspace = workspace;
   const board = params.get("board");
   if (board) route.board = board;
-  if (params.get("needs-input") === "1") route.needsInput = true;
+  if (params.get("active-items") === "1") route.activeItems = true;
   const plan = params.get("plan");
   const slash = plan?.lastIndexOf("/") ?? -1;
   if (plan && slash > 0 && slash < plan.length - 1) route.plan = { workspace: plan.slice(0, slash), id: plan.slice(slash + 1) };
@@ -39,7 +39,7 @@ export function routeHash(route: Route): string {
   const params = [
     ...(route.workspace && !implied ? [`workspace=${encodeURIComponent(route.workspace)}`] : []),
     ...(route.board ? [`board=${encodeURIComponent(route.board)}`] : []),
-    ...(route.needsInput ? ["needs-input=1"] : []),
+    ...(route.activeItems ? ["active-items=1"] : []),
     ...(route.plan ? [`plan=${encodeURIComponent(`${route.plan.workspace}/${route.plan.id}`)}`] : []),
   ];
   const query = params.length ? `?${params.join("&")}` : "";

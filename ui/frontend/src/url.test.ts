@@ -70,11 +70,11 @@ describe("routeHash", () => {
   });
 });
 
-describe("needs-input", () => {
+describe("active-items", () => {
   it("round-trips next to a workspace and an item", () => {
-    const route = { item: { workspace: "app", dir: "x-1" }, tab: "follow-ups" as const, needsInput: true };
-    expect(routeHash(route)).toBe("#app/x-1/follow-ups?needs-input=1");
+    const route = { item: { workspace: "app", dir: "x-1" }, tab: "follow-ups" as const, activeItems: true };
+    expect(routeHash(route)).toBe("#app/x-1/follow-ups?active-items=1");
     expect(readRoute(routeHash(route))).toEqual(route);
-    expect(readRoute("#?workspace=app&needs-input=1")).toEqual({ workspace: "app", needsInput: true });
+    expect(readRoute("#?workspace=app&active-items=1")).toEqual({ workspace: "app", activeItems: true });
   });
 });

@@ -188,7 +188,7 @@ export function blockedByBoard(items: Item[], pipelines: Pipelines | undefined):
  * The items that need a look, each in the first section it matches: blocked, then running (a live
  * session), then open follow-ups. A section lists its items by board, then title.
  */
-export function needsInputSections(items: Item[], pipelines: Pipelines | undefined): { blocked: Item[]; running: Item[]; followUps: Item[] } {
+export function activeItemsSections(items: Item[], pipelines: Pipelines | undefined): { blocked: Item[]; running: Item[]; followUps: Item[] } {
   const sections = { blocked: [] as Item[], running: [] as Item[], followUps: [] as Item[] };
   for (const item of items) {
     if (isBlocked(item)) sections.blocked.push(item);
