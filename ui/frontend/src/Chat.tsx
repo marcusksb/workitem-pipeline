@@ -103,7 +103,12 @@ export function Chat({ target }: { target: ChatTarget }) {
         {state.requests.map((request) => (
           <RequestCard key={request.id} request={request} target={target} onError={setError} />
         ))}
-        {state.running && state.requests.length === 0 && <div className="text-sm text-muted-foreground">Working…</div>}
+        {state.turns.length === 0 && state.requests.length === 0 ? (
+          // Claude echoes the first message only once it has started up, which takes a few seconds.
+          <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Starting the session…</div>
+        ) : (
+          state.running && state.requests.length === 0 && <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Working…</div>
+        )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       <Composer running={state.running} onSend={send} onStop={() => void stop()} />
