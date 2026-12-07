@@ -25,7 +25,7 @@ type Props = {
   /** Boards of every workspace; `workspaces` are the ones on screen. */
   pipelines: Pipelines | undefined;
   workspaces: string[];
-  /** Board asked for by the URL; falls back to the first one that exists. */
+  /** Board on screen, as `pickBoard` chose it (URL, else remembered, else first); falls back to the first one that exists. */
   board: string | undefined;
   view: View;
   selected: string | null;
