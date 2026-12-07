@@ -349,7 +349,7 @@ pub async fn resume_session(
     let session = format!("wi-{dir}");
     // `working` first: an `ok` item with a live session is reaped by the dispatcher. A chat resume
     // runs no turn until the human writes, so no `Stop` hook would end a `working` (decision 105).
-    let status = if launch::headless(&workspace, crate::config::AgentKind::Claude) { "blocked: waiting for input" } else { "working" };
+    let status = if launch::headless(&workspace, crate::config::AgentKind::Claude) { crate::chat::WAITING_FOR_INPUT } else { "working" };
     set_status(&path, status).map_err(internal)?;
     if let Err(e) = launch::resume_item(&state, &session, &workspace, &place, &record).await {
         let _ = set_status(&path, &item.agent_status);

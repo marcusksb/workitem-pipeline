@@ -1454,9 +1454,14 @@ async fn review_forgets_the_conflict_head_while_the_fixer_is_blocked() {
 
 /// What clearing a block in the UI leaves behind once the session is gone.
 fn set_ok(ws: &Path, dir: &str) {
+    set_status(ws, dir, "ok");
+}
+
+fn set_status(ws: &Path, dir: &str, status: &str) {
     let file = ws.join(dir).join("workitem.md");
     let text = fs::read_to_string(&file).unwrap();
-    let text = text.lines().map(|l| if l.starts_with("agent_status:") { "agent_status: ok" } else { l }).collect::<Vec<_>>().join("\n");
+    let line = format!("agent_status: {status}");
+    let text = text.lines().map(|l| if l.starts_with("agent_status:") { line.as_str() } else { l }).collect::<Vec<_>>().join("\n");
     fs::write(&file, text + "\n").unwrap();
 }
 
@@ -2972,9 +2977,12 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     let tag = std::process::Command::new("tmux").args(["-L", &w.tmux.0, "show-options", "-v", "-t", &format!("=wi-{dir}:"), "@workitem_chat"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&tag.stdout).trim(), id);
 
-    // A message and an interrupt are appended to the input and echoed by the stub.
+    // A message and an interrupt are appended to the input and echoed by the stub. The message
+    // starts a turn, so the item the turn-end hook left waiting for input is working again.
+    set_status(&w.ws, dir, "blocked: waiting for input");
     let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"second \"one\""}"#).await;
     assert_eq!((status, body.as_str()), (StatusCode::NO_CONTENT, ""));
+    assert_eq!(field(&w.ws, dir, "agent_status"), "working");
     let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"  "}"#).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/interrupt"), "").await;
@@ -3028,6 +3036,8 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     eventually("the pane is dead", || pane_dead(&w, &format!("wi-{dir}"))).await;
     let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"late"}"#).await;
     assert_eq!(status, StatusCode::CONFLICT, "a dead session takes no messages");
+    // Dead between turns, it waits for input it can never get: reaped although blocked.
+    set_status(&w.ws, dir, "blocked: waiting for input");
     settle(&w).await;
     assert!(!w.tmux.has(&format!("wi-{dir}")), "the dispatcher reaped it");
     assert_eq!(field(&w.ws, dir, "agent_status"), "ok");
