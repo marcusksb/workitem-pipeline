@@ -121,6 +121,11 @@ pub struct Stage {
     /// Start the handler at most once per entry into the stage.
     #[serde(default)]
     pub once: bool,
+    /// The handler changes code (in the item's worktree), so its prompt does not forbid that.
+    /// Only the rules line changes: `develops()` stages keep their own text, and learnings
+    /// stay a separate key.
+    #[serde(default, skip_serializing)]
+    pub writes_code: bool,
     /// Give the handler the board's learnings (`develops` stages always get them).
     #[serde(default, skip_serializing)]
     pub learnings: bool,

@@ -625,10 +625,13 @@ If the edit fails because the file changed, read it again and retry.",
 /// context, then `instructions`.
 pub fn handler_prompt(state: &AppState, place: &Place, stage: &Stage, instructions: &str) -> String {
     let session = format!("wi-{}", place.dir);
-    // Development writes code, so it does not get the read-only text.
+    // Development and a `writes_code` stage change code, so they do not get the read-only text.
     let rules = if stage.develops() {
         "The workitem is approved. If it is already in the development stage, resume it as is and do not\n\
 ask whether to resume or restart.\n"
+    } else if stage.writes_code {
+        "Change code only in the item's worktree, as the instructions say. Only change the workitem with the\n\
+instructions' own steps, with workitem-move, and by editing its agent_status line.\n"
     } else {
         "Only change the workitem with the instructions' own steps, with workitem-move, and by editing its\n\
 agent_status line. Do not change code.\n"
@@ -857,6 +860,21 @@ mod tests {
         let follow_up = prompt.find("## Follow-ups").expect("follow-up rule");
         assert!(rule < follow_up, "the follow-up rule must come after the rule it overrides: {prompt}");
         assert!(!protocol("wi-new-x").contains("## Follow-ups"), "a create session has no one item");
+    }
+
+    #[test]
+    fn a_writes_code_handler_may_change_code_but_is_no_development_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(crate::config::Store::open(dir.path().to_path_buf(), None).unwrap(), 0);
+        let place = place(Path::new("/w/main"), "dev");
+        let stage: Stage = serde_json::from_str(r#"{"name": "self_review", "handler": "review", "writes_code": true}"#).unwrap();
+        let prompt = handler_prompt(&state, &place, &stage, "steps");
+        assert!(!prompt.contains("Do not change code"), "{prompt}");
+        assert!(prompt.contains("Change code only in the item's worktree"), "{prompt}");
+        assert!(!prompt.contains("resume it as is"), "{prompt}");
+        assert!(prompt.contains("tmux kill-session"), "{prompt}");
+        let stage: Stage = serde_json::from_str(r#"{"name": "analyze", "handler": "review"}"#).unwrap();
+        assert!(handler_prompt(&state, &place, &stage, "steps").contains("Do not change code"));
     }
 
     #[test]
