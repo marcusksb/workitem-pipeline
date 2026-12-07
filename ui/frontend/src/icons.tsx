@@ -211,14 +211,19 @@ export const IconEye = make(
 );
 export const IconDollar = make(<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />);
 
-export const IconLighthouse = make(
-  <>
-    <path d="M8.5 6 12 3l3.5 3" />
-    <path d="M9 9V6h6v3" />
-    <path d="M9 9 7.5 21h9L15 9Z" />
-    <path d="M8.4 14h7.2" />
-    <path d="M5 21h14" />
-    <path d="M3 5.5 6.5 7" />
-    <path d="M21 5.5 17.5 7" />
-  </>,
-);
+/** The app's favicon (`public/favicon.svg`), in its own colors. */
+export function IconWorkload() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="7" fill="#2b59c3" />
+      <g fill="#fff">
+        <rect x="6" y="21" width="5.5" height="5.5" rx="1.5" />
+        <rect x="6" y="13.5" width="5.5" height="5.5" rx="1.5" />
+        <rect x="6" y="6" width="5.5" height="5.5" rx="1.5" />
+        <rect x="13.5" y="21" width="5.5" height="5.5" rx="1.5" />
+        <rect x="13.5" y="13.5" width="5.5" height="5.5" rx="1.5" />
+        <rect x="21" y="21" width="5.5" height="5.5" rx="1.5" />
+      </g>
+    </svg>
+  );
+}
