@@ -66,6 +66,7 @@ describe("applyLine", () => {
     expect(asked.requests).toEqual([request]);
     expect(applyLine(asked, JSON.stringify({ type: "permission", requests: [] })).requests).toEqual([]);
     expect(applyLine(asked, JSON.stringify({ type: "permission" })).requests).toEqual([]);
+    expect(fold({ type: "permission", requests: [{ ...request, input: null }] }).requests).toEqual([{ ...request, input: {} }]);
   });
 });
 

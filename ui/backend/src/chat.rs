@@ -215,7 +215,7 @@ async fn stream(upgrade: WebSocketUpgrade, state: &Shared, workspace: &str, targ
     let resolved = target.resolve(&workspace)?;
     let chat = shown(state, &workspace, &resolved).await.ok_or(ApiError::not_found("chat"))?;
     let state = state.clone();
-    Ok(upgrade.on_upgrade(move |socket| follow(socket, chat.output(), state, key)))
+    Ok(upgrade.on_upgrade(move |socket| follow(socket, chat, state, key, workspace, resolved)))
 }
 
 pub async fn item_stream(upgrade: WebSocketUpgrade, State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>) -> Result<Response> {
@@ -238,8 +238,12 @@ fn read_from(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
 /// Sends every line of the output file as a text frame, from its start, then each line as it is
 /// appended. Only whole lines are sent: Claude's write may be caught half done. The pending
 /// permission requests of the conversation (`key`) go out as a `permission` frame whenever they
-/// change, and on connect when there are any (decision 106).
-async fn follow(mut socket: WebSocket, path: PathBuf, state: Shared, key: String) {
+/// change, and on connect when there are any (decision 106). When the target's live session
+/// holds another conversation (the next run started), the socket is closed so the client
+/// reconnects to that one.
+async fn follow(mut socket: WebSocket, chat: Chat, state: Shared, key: String, workspace: Workspace, resolved: Resolved) {
+    let path = chat.output();
+    let mut check = tokio::time::interval(Duration::from_secs(1));
     let mut sent = vec![];
     let mut offset = 0u64;
     let mut pending: Vec<u8> = vec![];
@@ -266,6 +270,11 @@ async fn follow(mut socket: WebSocket, path: PathBuf, state: Shared, key: String
                     if !text.is_empty() && socket.send(Message::Text(text.into())).await.is_err() {
                         return;
                     }
+                }
+            }
+            _ = check.tick() => {
+                if live(&state, &workspace, &resolved).await.is_ok_and(|live| live.id != chat.id) {
+                    return;
                 }
             }
             message = socket.recv() => match message {

@@ -3034,12 +3034,22 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     eventually("the pane is dead", || pane_dead(&w, &format!("wi-{dir}"))).await;
     let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"late"}"#).await;
     assert_eq!(status, StatusCode::CONFLICT, "a dead session takes no messages");
+    assert!(!state(&w, "items").await.contains(r#""chat":true"#), "a dead session shows no chat");
     settle(&w).await;
     assert!(!w.tmux.has(&format!("wi-{dir}")), "the dispatcher reaped it");
     assert_eq!(field(&w.ws, dir, "agent_status"), "ok");
     let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
     let mut history = vec![];
     collect(&mut socket, 6, &mut history).await.expect("an ended session's history stays readable");
+
+    // The next run is a new conversation: the stream of the old one closes so the client reconnects.
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"prompt":"x"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Some(Ok(_)) = socket.next().await {}
+    })
+    .await
+    .expect("the old conversation's stream closed");
 }
 
 #[tokio::test]

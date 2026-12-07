@@ -85,7 +85,8 @@ export function applyLine(state: ChatState, line: string): ChatState {
   }
   if (!isObject(event)) return state;
   if (event.type === "permission") {
-    const requests = Array.isArray(event.requests) ? event.requests.filter(isObject).filter((r) => typeof r.id === "string") : [];
+    // A request is never dropped (Claude waits for its answer); an input that is no object shows as empty.
+    const requests = Array.isArray(event.requests) ? event.requests.filter(isObject).filter((r) => typeof r.id === "string").map((r) => ({ ...r, input: isObject(r.input) ? r.input : {} })) : [];
     return { ...state, requests: requests as unknown as PermissionRequest[] };
   }
   // What a subagent says stays inside its tool call.

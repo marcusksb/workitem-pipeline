@@ -380,7 +380,7 @@ async fn worktrees_of(repos: impl IntoIterator<Item = std::path::PathBuf>) -> Wo
     repos.into_iter().zip(lists).collect()
 }
 
-async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Session]) -> Vec<Item> {
+async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Session], dead: &HashSet<String>) -> Vec<Item> {
     let per_workspace = workspaces.iter().map(|workspace| {
         async move {
             let mut boards: HashMap<String, Option<Pipeline>> = HashMap::new();
@@ -389,7 +389,7 @@ async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Ses
                 .map(|item| {
                     let board = boards.entry(item.board.clone()).or_insert_with(|| state.pipeline(workspace, &item.board).pipeline);
                     let found = tmux::session_for(sessions, workspace, &item.dir);
-                    let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty()));
+                    let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty() && !dead.contains(&s.name)));
                     let roles = roles_of(board.as_ref(), &item);
                     let repo = board.as_ref().and_then(|b| b.repo.clone());
                     (item, session, chat, roles, repo)
@@ -442,9 +442,10 @@ pub async fn item(
 ) -> Result<Json<Detail>, ApiError> {
     let workspace = state.store.workspace(&workspace).ok_or(ApiError::not_found("workspace"))?;
     let (item, content) = workitem::read(&workspace, &dir).ok_or(ApiError::not_found("workitem"))?;
-    let sessions = tmux::sessions(state.tmux_socket.as_deref()).await;
+    let socket = state.tmux_socket.as_deref();
+    let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
     let found = tmux::session_for(&sessions, &workspace, &dir);
-    let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty()));
+    let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty() && !dead.contains(&s.name)));
     let board = state.pipeline(&workspace, &item.board).pipeline;
     let roles = roles_of(board.as_ref(), &item);
     let repo = board.and_then(|b| b.repo);
@@ -521,7 +522,7 @@ pub async fn snapshot(State(state): State<Shared>) -> Json<Snapshot> {
     let socket = state.tmux_socket.as_deref();
     let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
     Json(Snapshot {
-        items: items(&state, &workspaces, &sessions).await,
+        items: items(&state, &workspaces, &sessions, &dead).await,
         workspaces: workspace_infos(&state, &workspaces),
         pipelines: boards(&state, &workspaces),
         sessions: agent_sessions(&workspaces, &sessions, &dead),

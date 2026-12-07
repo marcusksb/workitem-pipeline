@@ -905,4 +905,8 @@ test("a chat session shows the conversation, takes messages, answers permissions
   await request.getByRole("button", { name: "Allow" }).click();
   expect(JSON.stringify(await (await asked).json())).toContain("allow");
   await expect(request).toHaveCount(0);
+
+  // Stop writes an interrupt request to the input.
+  await panel.getByRole("button", { name: "Stop" }).click();
+  await expect.poll(() => readFileSync(input, "utf8")).toContain('"subtype":"interrupt"');
 });
