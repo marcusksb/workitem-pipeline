@@ -1,7 +1,8 @@
 import { ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api } from "./api";
 import { Board } from "./Board";
-import { Action, boardNames, itemKey, parseBoards, pickBoard, shownBoard } from "./boardState";
+import { ActiveItems } from "./ActiveItems";
+import { Action, boardNames, itemKey, parseBoards, parseWorkspaces, pickBoard, shownBoard } from "./boardState";
 import { DetailPanel } from "./DetailPanel";
 import { ActivityToasts } from "./ActivityToasts";
 import { Login } from "./Login";
@@ -97,6 +98,16 @@ function storedBoards(): Record<string, string> {
   }
 }
 
+const ACTIVE_ITEMS_KEY = "workload.activeItems";
+
+function storedActiveItems(): string[] {
+  try {
+    return parseWorkspaces(localStorage.getItem(ACTIVE_ITEMS_KEY));
+  } catch {
+    return [];
+  }
+}
+
 function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [route, setRoute] = useState<Route>(readRoute);
   // One snapshot of everything the board shows, so its parts never disagree.
@@ -140,7 +151,8 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
 
   /** Navigates to a route, leaving a history entry so Back and Forward walk items and tabs. */
   const navigate = (next: Route) => {
-    const hash = routeHash({ workspace, board: route.board, ...next });
+    // The computed flag, not the URL's: a workspace without boards has no Active Items page to keep.
+    const hash = routeHash({ workspace, board: route.board, activeItems: activeItems || undefined, ...next });
     if (hash !== location.hash) {
       history.pushState(null, "", hash || location.pathname + location.search);
     }
@@ -170,7 +182,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [detailOpen, route, workspace, dirtyEdit]);
+  }, [detailOpen, route, workspace, dirtyEdit, pipelines]);
   const itemPanel = useLeaving(selected);
   const planPanel = useLeaving(selectedPlan);
   const shown = (items ?? []).filter((item) => item.workspace === workspace);
@@ -179,23 +191,38 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const boardsInView = boardNames(pipelines, inView);
   // Read on navigation only, so a board picked in another tab does not swap this one's board on a re-render.
   const remembered = useMemo(() => (workspace ? storedBoards()[workspace] : undefined), [workspace, route.board]);
-  const activeBoard = pickBoard(route.board, remembered, boardsInView);
-  // The board on screen is the one this workspace opens on next time.
+  const rememberedActiveItems = useMemo(() => !!workspace && storedActiveItems().includes(workspace), [workspace, route.board, route.activeItems]);
+  // Like the board: the URL's choice, else what this workspace showed last.
+  const activeItems = (!!route.activeItems || (!route.board && rememberedActiveItems)) && boardsInView.length > 0;
+  const pickedBoard = pickBoard(route.board, remembered, boardsInView);
+  // The Active Items page has no board: the top bar and the sidebar show none.
+  const activeBoard = activeItems ? undefined : pickedBoard;
+  // The board, or the Active Items page, on screen is what this workspace opens on next time.
   useEffect(() => {
-    if (!workspace || !activeBoard) return;
+    if (!workspace || !pickedBoard) return;
     try {
-      localStorage.setItem(BOARDS_KEY, JSON.stringify({ ...storedBoards(), [workspace]: activeBoard }));
+      localStorage.setItem(BOARDS_KEY, JSON.stringify({ ...storedBoards(), [workspace]: pickedBoard }));
+      const others = storedActiveItems().filter((name) => name !== workspace);
+      localStorage.setItem(ACTIVE_ITEMS_KEY, JSON.stringify(activeItems ? [...others, workspace] : others));
     } catch {
       // the choice just is not remembered
     }
-  }, [workspace, activeBoard]);
+  }, [workspace, pickedBoard, activeItems]);
+  // A remembered Active Items page goes into the URL, so Back returns to it after a board tab forgot it.
+  useEffect(() => {
+    if (!activeItems || route.activeItems) return;
+    history.replaceState(null, "", routeHash({ ...route, workspace, activeItems: true }));
+    setRoute(readRoute());
+  }, [activeItems, route, workspace]);
   /** Opens an item in its workspace, switching to its board only when another one is on screen
-   * and its parent is not on this one (children are shown under their parent too). */
+   * and its parent is not on this one (children are shown under their parent too). The Active Items
+   * page stays for any item of the current workspace. */
   const open = (item: Item, tab?: Tab) => {
     const board = shownBoard(item, pipelines);
     const underParent = shown.some((p) => p.dir === item.parent && shownBoard(p, pipelines) === activeBoard);
-    const sameView = item.workspace === workspace && (board === activeBoard || underParent);
-    navigate({ workspace: item.workspace, board: sameView ? route.board : board, item: { workspace: item.workspace, dir: item.dir }, tab });
+    const inWorkspace = item.workspace === workspace;
+    const sameView = inWorkspace && (activeItems || board === activeBoard || underParent);
+    navigate({ workspace: item.workspace, board: sameView ? route.board : board, activeItems: activeItems && inWorkspace ? true : undefined, item: { workspace: item.workspace, dir: item.dir }, tab });
   };
   const openKey = selected ? itemKey(selected) : undefined;
   useAlerts(items, open, openKey);
@@ -211,7 +238,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const actions: Action[] = [
     ...(workspace && activeBoard ? [{ label: "New workitem", run: () => setCreatingItem(true) }] : []),
     ...(inView.length ? [{ label: "New plan", run: () => setCreatingPlan(true) }] : []),
-    ...names.filter((name) => name !== workspace).map((name) => ({ label: `Switch to workspace ${name}`, run: () => navigate({ workspace: name, board: undefined }) })),
+    ...names.filter((name) => name !== workspace).map((name) => ({ label: `Switch to workspace ${name}`, run: () => navigate({ workspace: name, board: undefined, activeItems: undefined }) })),
   ];
   const onTab = (tab: Tab) =>
     selected && navigate({ item: { workspace: selected.workspace, dir: selected.dir }, tab });
@@ -225,8 +252,10 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
         pipelines={pipelines}
         items={shown}
         board={activeBoard}
-        onWorkspace={(name) => navigate({ workspace: name, board: undefined })}
-        onBoard={(board) => navigate({ board })}
+        onWorkspace={(name) => navigate({ workspace: name, board: undefined, activeItems: undefined })}
+        onBoard={(board) => navigate({ board, activeItems: undefined })}
+        activeItems={activeItems}
+        onActiveItems={() => navigate({ board: undefined, activeItems: true })}
         onChanged={reload}
       >
         <Plans
@@ -248,6 +277,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
           workspace={workspaces?.find((w) => w.name === workspace)}
           pipelines={pipelines}
           board={activeBoard}
+          activeItems={activeItems}
           view={view}
           onView={chooseView}
           onSearch={() => setSearching(true)}
@@ -258,7 +288,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
           boardItems={shown.filter((item) => item.board === activeBoard).length}
           onBoardChanged={reload}
           onBoardDeleted={() => {
-            navigate({ workspace, board: undefined });
+            navigate({ workspace, board: undefined, activeItems: undefined });
             reload();
           }}
         />
@@ -268,7 +298,11 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
         )}
         <main className="relative flex min-h-0 flex-1">
           <div className="min-w-0 flex-1 overflow-auto px-6 py-4 max-md:px-4">
-            <Board items={shown} pipelines={pipelines} workspaces={inView} board={activeBoard} view={view} selected={selected && itemKey(selected)} onSelect={open} showWorkspace={false} sessions={sessions} onChanged={reload} />
+            {activeItems && workspace ? (
+              <ActiveItems items={shown} pipelines={pipelines} workspace={workspace} view={view} selected={selected && itemKey(selected)} onSelect={open} />
+            ) : (
+              <Board items={shown} pipelines={pipelines} workspaces={inView} board={activeBoard} view={view} selected={selected && itemKey(selected)} onSelect={open} showWorkspace={false} sessions={sessions} onChanged={reload} />
+            )}
           </div>
           {itemPanel.shown && (
             <Leaving leaving={itemPanel.leaving} onDone={itemPanel.done}>
@@ -280,7 +314,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
                 onSelect={open}
                 tab={route.tab}
                 onTab={onTab}
-                onBoard={(board) => navigate({ ...route, board })}
+                onBoard={(board) => navigate({ ...route, board, activeItems: undefined })}
                 onClose={() => navigate({})}
                 onEditingChange={setDirtyEdit}
                 onUnauthorized={onUnauthorized}

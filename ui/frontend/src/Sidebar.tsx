@@ -3,8 +3,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { blockedByBoard, boardColors, boardLabel, boardNames, itemsByBoard } from "./boardState";
-import { IconBoard, IconBook, IconChevronDown, IconEye, IconPanelLeft, IconPointer, IconPlus, IconSliders } from "./icons";
+import { blockedByBoard, boardColors, boardLabel, boardNames, itemsByBoard, activeItemsSections } from "./boardState";
+import { IconBoard, IconBook, IconChevronDown, IconEye, IconPanelLeft, IconPointer, IconPlus, IconSliders, IconWorkload } from "./icons";
 import { Learnings } from "./Learnings";
 import { Item, Pipelines, Workspace } from "./types";
 import { useMedia } from "./useMedia";
@@ -55,6 +55,9 @@ type Props = {
   board: string | undefined;
   onWorkspace: (name: string) => void;
   onBoard: (name: string) => void;
+  /** The Active Items page is on screen instead of a board. */
+  activeItems: boolean;
+  onActiveItems: () => void;
   /** Called after a workspace or board was added or changed. */
   onChanged: () => void;
   /** The Plans section. */
@@ -64,7 +67,7 @@ type Props = {
 type Open = "workspace" | "board" | "settings" | "watchers" | "learnings";
 
 /** The app's left column: workspace, boards, plans and the workspace's settings. */
-export function Sidebar({ workspaces, workspace, pipelines, items, board, onWorkspace, onBoard, onChanged, children }: Props) {
+export function Sidebar({ workspaces, workspace, pipelines, items, board, onWorkspace, onBoard, activeItems, onActiveItems, onChanged, children }: Props) {
   const [open, setOpen] = useState<Open>();
   const close = () => setOpen(undefined);
   const current = workspaces.find((w) => w.name === workspace);
@@ -72,6 +75,8 @@ export function Sidebar({ workspaces, workspace, pipelines, items, board, onWork
   const counts = itemsByBoard(items, pipelines);
   const blocked = blockedByBoard(items, pipelines);
   const colors = boardColors(names);
+  const attention = activeItemsSections(items, pipelines);
+  const attentionCount = attention.blocked.length + attention.running.length + attention.followUps.length;
   // The width decides until the toggle is used; the choice holds until the width crosses AUTO_COLLAPSE again.
   const narrow = useMedia(AUTO_COLLAPSE);
   const overlay = useMedia(OVERLAY);
@@ -155,6 +160,33 @@ export function Sidebar({ workspaces, workspace, pipelines, items, board, onWork
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {current && names.length > 0 && (
+        <Button
+          variant="ghost"
+          aria-current={activeItems ? "page" : undefined}
+          className={cn(navItem, "gap-2", activeItems && "bg-foreground/[0.07] font-medium")}
+          title="Blocked items, running items and items with open follow-ups"
+          onClick={() => {
+            onActiveItems();
+            if (overlay) collapse(true);
+          }}
+        >
+          <span className="relative flex size-5 shrink-0 items-center justify-center">
+            <IconWorkload />
+            {attention.blocked.length ? <span className="absolute -top-0.5 -right-0.5 hidden size-2 rounded-full bg-destructive ring-2 ring-background group-data-[collapsed=true]/sidebar:block" /> : null}
+          </span>
+          <span className={cn("flex-1 truncate text-left", navLabel)}>Active Items</span>
+          {attention.blocked.length ? (
+            <Badge variant="danger" className={navExtra} title="blocked workitems">
+              {attention.blocked.length}
+            </Badge>
+          ) : null}
+          <span className={cn("text-[13.5px] text-muted-foreground", navExtra)} title="workitems">
+            {attentionCount}
+          </span>
+        </Button>
+      )}
 
       {current && (
         <div className="flex flex-col gap-px">

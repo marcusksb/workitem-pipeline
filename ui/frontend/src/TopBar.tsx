@@ -17,6 +17,8 @@ type Props = {
   pipelines: Pipelines | undefined;
   /** The board on screen. */
   board: string | undefined;
+  /** The Active Items page is on screen; it has no board but the same Board / List toggle. */
+  activeItems: boolean;
   view: View;
   onView: (view: View) => void;
   onSearch: () => void;
@@ -35,7 +37,7 @@ type Props = {
 };
 
 /** The bar above the board: which board and repo, Search, Board or List, New workitem, Board settings, and the light/dark toggle. */
-export function TopBar({ workspace, pipelines, board, view, onView, onSearch, error, creating, onCreating, onCreated, boardItems, onBoardChanged, onBoardDeleted }: Props) {
+export function TopBar({ workspace, pipelines, board, activeItems, view, onView, onSearch, error, creating, onCreating, onCreated, boardItems, onBoardChanged, onBoardDeleted }: Props) {
   const [editing, setEditing] = useState(false);
   const theme = useTheme();
   const themeLabel = theme.dark ? "Switch to light mode" : "Switch to dark mode";
@@ -45,7 +47,7 @@ export function TopBar({ workspace, pipelines, board, view, onView, onSearch, er
   return (
     <header className="top-bar flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-5 py-2">
       <div className="flex min-w-0 flex-[1_1_160px] items-baseline gap-2">
-        <h1 className="truncate text-sm font-semibold">{workspace && board ? boardLabel(pipelines, workspace.name, board) : (workspace?.name ?? "Workload")}</h1>
+        <h1 className="truncate text-sm font-semibold">{activeItems ? "Active Items" : workspace && board ? boardLabel(pipelines, workspace.name, board) : (workspace?.name ?? "Workload")}</h1>
         {repo && (
           <span className="truncate font-mono text-[13.5px] text-muted-foreground" title={repo}>
             {repoName(repo)}
@@ -58,7 +60,7 @@ export function TopBar({ workspace, pipelines, board, view, onView, onSearch, er
         Search
         <kbd className="rounded border border-border px-1 font-sans text-[13px]">{isMac ? "⌘" : "Ctrl+"}K</kbd>
       </Button>
-      {board && (
+      {(board || activeItems) && (
         <div role="group" aria-label="View" className="flex rounded-[7px] bg-muted p-0.5">
           {(["board", "list"] as const).map((v) => (
             <Button

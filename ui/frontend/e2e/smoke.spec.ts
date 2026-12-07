@@ -293,6 +293,25 @@ test("a workspace's boards are tabs in the sidebar and the chosen board stays in
   await expect(page.locator('.column[data-stage="backlog"]')).toHaveCount(0);
 });
 
+test("Active Items lists blocked items and follow-ups of every board and leaves with a board tab", async ({ page }) => {
+  await page.goto(base);
+  await page.getByRole("button", { name: /Active Items/ }).click();
+  await expect(page).toHaveURL(/page=active/);
+  await expect(page.getByRole("tab", { selected: true })).toHaveCount(0);
+  const blocked = page.locator('section[data-section="blocked"]');
+  const card = blocked.locator(".card", { hasText: "Demo blocked item" });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("default");
+  await expect(card).toContainText(/analyze/i);
+  await expect(page.locator('section[data-section="follow-ups"]').locator(".card", { hasText: "Merged with follow-ups" })).toBeVisible();
+  // An opened item keeps the page; a board tab leaves it.
+  await card.click();
+  await expect(page).toHaveURL(/#demo\/T-1-demo\?.*page=active/);
+  await page.getByRole("tablist", { name: "Boards" }).getByRole("tab", { name: /research/ }).click();
+  await expect(page).not.toHaveURL(/page=active/);
+  await expect(page.locator(".column", { hasText: "idea" })).toContainText("Research item");
+});
+
 test("the top bar switches Board and List and opens New workitem on the board on screen", async ({ page }) => {
   await page.goto(base);
   await expect(page.locator(".board")).toContainText("Demo blocked item");
@@ -456,6 +475,42 @@ test("the selected workspace stays in the URL and survives a reload", async ({ p
   await expect(page.locator(".board")).toContainText("Demo blocked item");
 });
 
+test("Active Items has the Board and List views and comes back when its workspace does", async ({ page }) => {
+  await page.goto(base);
+  await page.getByRole("button", { name: /Active Items/ }).click();
+  await expect(page.locator(".top-bar h1")).toHaveText("Active Items");
+  const columns = page.locator('.active-items [data-view]');
+  await expect(columns).toHaveAttribute("data-view", "board");
+  await expect(columns.locator("section[data-section]")).toHaveCount(3);
+  const view = page.getByRole("group", { name: "View" });
+  await view.getByRole("button", { name: "list" }).click();
+  await expect(columns).toHaveAttribute("data-view", "list");
+  await view.getByRole("button", { name: "board" }).click();
+
+  const switcher = page.getByRole("button", { name: /^Workspace/ });
+  await switcher.click();
+  await page.getByRole("menuitemradio", { name: "other" }).click();
+  await expect(page).toHaveURL(/#\?workspace=other$/);
+  await expect(page.locator(".active-items")).toHaveCount(0);
+  await switcher.click();
+  await page.getByRole("menuitemradio", { name: "demo" }).click();
+  await expect(page.locator('section[data-section="blocked"]')).toContainText("Demo blocked item");
+  await expect(page).toHaveURL(/page=active/);
+
+  // Back from a board tab returns to the remembered page.
+  const research = page.getByRole("tablist", { name: "Boards" }).getByRole("tab", { name: /research/ });
+  await research.click();
+  await expect(page.locator(".active-items")).toHaveCount(0);
+  await page.goBack();
+  await expect(page.locator('section[data-section="blocked"]')).toContainText("Demo blocked item");
+
+  // A board tab is what the workspace opens on next.
+  await research.click();
+  await page.goto(`${base.split("#")[0]}#?workspace=demo`);
+  await expect(page.locator(".board")).toContainText("Research item");
+  await expect(page.locator(".active-items")).toHaveCount(0);
+});
+
 test("a card that waits on an unmerged item opens its Depends on tab, which opens the dependency on its own board", async ({ page }) => {
   await page.goto(base);
   await expect(page.locator(".board")).toContainText("Demo blocked item");
@@ -612,7 +667,7 @@ test("pausing a column marks it until it is resumed, and only watched columns ca
   await expect(analyze.getByText("Paused", { exact: true })).toBeVisible();
   await analyze.getByRole("button", { name: "Resume analyze" }).click();
   await expect(analyze.getByText("Paused", { exact: true })).toHaveCount(0);
-  await expect(page.locator('.column[data-stage="done"]').getByRole("button", { name: /^Pause/ })).toHaveCount(0);
+  await expect(page.locator('.column[data-stage="ready_for_development"]').getByRole("button", { name: /^Pause/ })).toHaveCount(0);
 });
 
 test("ticking a task in the brief keeps the brief scrolled", async ({ page }) => {
