@@ -58,14 +58,15 @@ pub async fn pass(state: &AppState) {
 
 /// Session housekeeping. `ok` means the handler is done, so its session goes; a dead pane that
 /// never said so crashed, so the item is idle again; a `working` or `waiting: <what>` item with no
-/// session is idle too. Starting handlers and reacting to PRs is the column watchers' job.
+/// session is idle too. A dead chat session waiting for input between turns can never get it, so it
+/// goes as well. Starting handlers and reacting to PRs is the column watchers' job.
 async fn reap(state: &AppState, workspace: &Workspace, item: &Workitem, session: Option<&str>, dead: &std::collections::HashSet<String>) {
     let Some(path) = workitem::path(workspace, &item.dir) else {
         return;
     };
     let status = item.agent_status.as_str();
     match session {
-        Some(name) if status == "ok" || (dead.contains(name) && !status.starts_with("blocked")) => {
+        Some(name) if status == "ok" || (dead.contains(name) && (!status.starts_with("blocked") || status == crate::chat::WAITING_FOR_INPUT)) => {
             tmux::kill(state.tmux_socket.as_deref(), name).await;
             if status != "ok" {
                 let _ = set_status(&path, "ok");
