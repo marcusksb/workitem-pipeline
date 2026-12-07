@@ -1,4 +1,4 @@
-import { ReactNode, SVGProps } from "react";
+import { ReactNode, SVGProps, useId } from "react";
 
 /** Minimal stroke icon set (lucide-style paths, no dependency). */
 function make(path: ReactNode, extra?: SVGProps<SVGSVGElement>) {
@@ -211,19 +211,23 @@ export const IconEye = make(
 );
 export const IconDollar = make(<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />);
 
-/** The app's favicon (`public/favicon.svg`), in its own colors. */
+/** The app's favicon (`public/favicon.svg`) in the text color: the squares are cut out of the tile. */
 export function IconWorkload() {
+  const mask = useId();
   return (
     <svg width={16} height={16} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="#2b59c3" />
-      <g fill="#fff">
-        <rect x="6" y="21" width="5.5" height="5.5" rx="1.5" />
-        <rect x="6" y="13.5" width="5.5" height="5.5" rx="1.5" />
-        <rect x="6" y="6" width="5.5" height="5.5" rx="1.5" />
-        <rect x="13.5" y="21" width="5.5" height="5.5" rx="1.5" />
-        <rect x="13.5" y="13.5" width="5.5" height="5.5" rx="1.5" />
-        <rect x="21" y="21" width="5.5" height="5.5" rx="1.5" />
-      </g>
+      <mask id={mask}>
+        <rect width="32" height="32" fill="#fff" />
+        <g fill="#000">
+          <rect x="6" y="21" width="5.5" height="5.5" rx="1.5" />
+          <rect x="6" y="13.5" width="5.5" height="5.5" rx="1.5" />
+          <rect x="6" y="6" width="5.5" height="5.5" rx="1.5" />
+          <rect x="13.5" y="21" width="5.5" height="5.5" rx="1.5" />
+          <rect x="13.5" y="13.5" width="5.5" height="5.5" rx="1.5" />
+          <rect x="21" y="21" width="5.5" height="5.5" rx="1.5" />
+        </g>
+      </mask>
+      <rect width="32" height="32" rx="7" fill="currentColor" mask={`url(#${mask})`} />
     </svg>
   );
 }
