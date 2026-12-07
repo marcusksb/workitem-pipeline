@@ -208,6 +208,12 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
       // the choice just is not remembered
     }
   }, [workspace, pickedBoard, activeItems]);
+  // A remembered Active Items page goes into the URL, so Back returns to it after a board tab forgot it.
+  useEffect(() => {
+    if (!activeItems || route.activeItems) return;
+    history.replaceState(null, "", routeHash({ ...route, workspace, activeItems: true }));
+    setRoute(readRoute());
+  }, [activeItems, route, workspace]);
   /** Opens an item in its workspace, switching to its board only when another one is on screen
    * and its parent is not on this one (children are shown under their parent too). The Active Items
    * page stays for any item of the current workspace. */

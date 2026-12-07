@@ -495,9 +495,17 @@ test("Active Items has the Board and List views and comes back when its workspac
   await switcher.click();
   await page.getByRole("menuitemradio", { name: "demo" }).click();
   await expect(page.locator('section[data-section="blocked"]')).toContainText("Demo blocked item");
+  await expect(page).toHaveURL(/page=active/);
+
+  // Back from a board tab returns to the remembered page.
+  const research = page.getByRole("tablist", { name: "Boards" }).getByRole("tab", { name: /research/ });
+  await research.click();
+  await expect(page.locator(".active-items")).toHaveCount(0);
+  await page.goBack();
+  await expect(page.locator('section[data-section="blocked"]')).toContainText("Demo blocked item");
 
   // A board tab is what the workspace opens on next.
-  await page.getByRole("tablist", { name: "Boards" }).getByRole("tab", { name: /research/ }).click();
+  await research.click();
   await page.goto(`${base.split("#")[0]}#?workspace=demo`);
   await expect(page.locator(".board")).toContainText("Research item");
   await expect(page.locator(".active-items")).toHaveCount(0);
