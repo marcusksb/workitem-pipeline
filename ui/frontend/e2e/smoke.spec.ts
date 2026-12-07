@@ -659,7 +659,7 @@ test("pausing a column marks it until it is resumed, and only watched columns ca
   await expect(analyze.getByText("Paused", { exact: true })).toBeVisible();
   await analyze.getByRole("button", { name: "Resume analyze" }).click();
   await expect(analyze.getByText("Paused", { exact: true })).toHaveCount(0);
-  await expect(page.locator('.column[data-stage="done"]').getByRole("button", { name: /^Pause/ })).toHaveCount(0);
+  await expect(page.locator('.column[data-stage="ready_for_development"]').getByRole("button", { name: /^Pause/ })).toHaveCount(0);
 });
 
 test("ticking a task in the brief keeps the brief scrolled", async ({ page }) => {
