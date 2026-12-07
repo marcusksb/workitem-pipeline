@@ -1614,6 +1614,7 @@ async fn state_serves_items_sessions_and_plans_in_one_response() {
     assert_eq!(state["items"].as_array().unwrap().iter().filter(|i| i["session"] == true).count(), 1);
     assert_eq!(state["sessions"][0]["name"], "wi-new-a");
     assert_eq!(state["plans"][0]["live"], true);
+    assert_eq!((&state["plans"][0]["chat"], &state["items"][0]["chat"]), (&serde_json::json!(false), &serde_json::json!(false)), "a terminal session is no chat");
 }
 
 #[tokio::test]
@@ -2971,6 +2972,8 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     assert!(args.contains(&format!("session_id={id}")), "{args}");
     let tag = std::process::Command::new("tmux").args(["-L", &w.tmux.0, "show-options", "-v", "-t", &format!("=wi-{dir}:"), "@workitem_chat"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&tag.stdout).trim(), id);
+    let items = state(&w, "items").await;
+    assert!(items.contains(r#""chat":true"#), "the item says its session is a chat: {items}");
 
     // A message and an interrupt are appended to the input and echoed by the stub.
     let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"second \"one\""}"#).await;

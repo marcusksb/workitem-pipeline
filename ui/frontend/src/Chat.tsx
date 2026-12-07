@@ -1,0 +1,308 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { chatApi, ChatTarget, chatSocketUrl } from "./api";
+import { copyText } from "./bangCommand";
+import { applyLine, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn } from "./chatEvents";
+import { IconStop } from "./icons";
+import { ErrorText, prose } from "./parts";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The conversation of a headless Claude session (decision 105): its history, then what Claude appends. The stream is
+ *  read again from its start after a disconnect. Unmounting only disconnects; the session keeps running. */
+export function Chat({ target }: { target: ChatTarget }) {
+  const [state, setState] = useState<ChatState>(emptyChat);
+  const [error, setError] = useState<string>();
+  const list = useRef<HTMLDivElement>(null);
+  const stuck = useRef(true);
+  const key = JSON.stringify(target);
+
+  useEffect(() => {
+    let socket: WebSocket | undefined;
+    let retry = 0;
+    let frame = 0;
+    let closed = false;
+    let queue: string[] = [];
+    // A long history arrives as a burst of frames; fold it once per animation frame.
+    const flush = () => {
+      frame = 0;
+      const lines = queue;
+      queue = [];
+      setState((state) => lines.reduce(applyLine, state));
+    };
+    const connect = () => {
+      socket = new WebSocket(chatSocketUrl(JSON.parse(key) as ChatTarget));
+      socket.onopen = () => {
+        queue = [];
+        setState(emptyChat);
+        setError(undefined);
+      };
+      socket.onmessage = (event) => {
+        if (typeof event.data !== "string") return;
+        queue.push(event.data);
+        if (!frame) frame = requestAnimationFrame(flush);
+      };
+      socket.onclose = () => {
+        if (!closed) retry = window.setTimeout(connect, 1500);
+      };
+    };
+    connect();
+    return () => {
+      closed = true;
+      window.clearTimeout(retry);
+      cancelAnimationFrame(frame);
+      socket?.close();
+    };
+  }, [key]);
+
+  // Follow the end of the conversation, unless the human scrolled up to read.
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (element && stuck.current) element.scrollTop = element.scrollHeight;
+  }, [state]);
+
+  const send = useCallback(
+    async (text: string) => {
+      setError(undefined);
+      try {
+        await chatApi.message(target, text);
+      } catch (e) {
+        setError(message(e));
+      }
+    },
+    [key],
+  );
+
+  const stop = async () => {
+    try {
+      await chatApi.interrupt(target);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+
+  return (
+    <div className="chat flex min-h-0 flex-1 flex-col gap-2" data-testid="chat">
+      <div
+        ref={list}
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1"
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        {state.turns.map((turn, index) => (
+          <TurnView key={index} turn={turn} running={state.running} onRun={(command) => void send(runRequest(command))} />
+        ))}
+        {state.requests.map((request) => (
+          <RequestCard key={request.id} request={request} target={target} onError={setError} />
+        ))}
+        {state.running && state.requests.length === 0 && <div className="text-sm text-muted-foreground">Working…</div>}
+      </div>
+      {error && <ErrorText>{error}</ErrorText>}
+      <Composer running={state.running} onSend={send} onStop={() => void stop()} />
+    </div>
+  );
+}
+
+function TurnView({ turn, running, onRun }: { turn: Turn; running: boolean; onRun: (command: string) => void }) {
+  if (turn.kind === "user") {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[85%] rounded-lg bg-primary px-3 py-2 text-[15px] whitespace-pre-wrap text-primary-foreground [overflow-wrap:anywhere]">{turn.text}</div>
+      </div>
+    );
+  }
+  if (turn.kind === "tool") return <ToolCard call={turn.call} />;
+  const commands = bangCommands(turn.text);
+  return (
+    <div className="max-w-[95%]">
+      <div className={cn(prose, "[overflow-wrap:anywhere]")}>
+        <Markdown remarkPlugins={[remarkGfm]}>{turn.text}</Markdown>
+      </div>
+      {commands.map((command, index) => (
+        <div key={index} className="mt-1.5 flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
+          <code className="min-w-0 flex-1 truncate font-mono text-[13px]" title={command}>
+            {command}
+          </code>
+          <Button size="sm" variant="primary" disabled={running} onClick={() => onRun(command)} title="Asks Claude to run it with its Bash tool">
+            Run
+          </Button>
+          <Button size="sm" onClick={() => void copyText(command)}>
+            Copy
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const pre = "max-h-72 overflow-auto rounded bg-muted px-2 py-1.5 font-mono text-[12.5px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]";
+
+/** A tool call: one line when closed, its input and result when open. */
+function ToolCard({ call }: { call: ToolCall }) {
+  const edits = editsOf(call);
+  const { input, result } = call;
+  const command = typeof input.command === "string" ? input.command : undefined;
+  return (
+    <details className="group rounded-md border border-border bg-card text-[13px]">
+      <summary className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 select-none">
+        <span className="font-semibold">{call.name}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{toolSummary(call)}</span>
+        <span className={cn("shrink-0 text-xs", result?.isError ? "text-destructive" : "text-muted-foreground")}>{result ? (result.isError ? "failed" : "done") : "running"}</span>
+      </summary>
+      <div className="grid gap-2 border-t border-border p-2.5">
+        {call.name === "Bash" && command !== undefined ? (
+          <pre className={pre}>$ {command}</pre>
+        ) : edits.length > 0 ? (
+          edits.map((edit, index) => (
+            <pre key={index} className={cn(pre, "p-0")}>
+              {edit.map((line, i) => (
+                <div key={i} className={cn("px-2", line.sign === "-" ? "bg-red-500/10 text-red-700 dark:text-red-300" : "bg-green-500/10 text-green-700 dark:text-green-300")}>
+                  {line.sign} {line.text}
+                </div>
+              ))}
+            </pre>
+          ))
+        ) : call.name === "Read" ? (
+          <div className="font-mono">
+            {String(input.file_path ?? "")}
+            {input.offset !== undefined && ` · from line ${String(input.offset)}`}
+            {input.limit !== undefined && ` · ${String(input.limit)} lines`}
+          </div>
+        ) : (
+          <pre className={pre}>{JSON.stringify(input, null, 2)}</pre>
+        )}
+        {result && result.text && call.name !== "Read" && <pre className={cn(pre, result.isError && "text-destructive")}>{result.text}</pre>}
+      </div>
+    </details>
+  );
+}
+
+/** A pending permission request (decision 106): Allow or Deny, or the options of an `AskUserQuestion`. */
+function RequestCard({ request, target, onError }: { request: PermissionRequest; target: ChatTarget; onError: (message: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const answer = async (behavior: "allow" | "deny", answers?: Record<string, string>) => {
+    setBusy(true);
+    try {
+      await chatApi.answer(target, request.id, behavior, answers);
+    } catch (e) {
+      onError(message(e));
+      setBusy(false);
+    }
+  };
+  const questions = request.tool_name === "AskUserQuestion" ? questionsOf(request.input) : [];
+  if (questions.length > 0) return <QuestionCard questions={questions} busy={busy} onAnswer={(answers) => void answer("allow", answers)} onSkip={() => void answer("deny")} />;
+  return (
+    <div className="grid gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-2.5 text-[13px]" data-testid="permission-card">
+      <div>
+        Claude wants to use <span className="font-semibold">{request.tool_name}</span>
+      </div>
+      <ToolCard call={{ id: request.tool_use_id, name: request.tool_name, input: request.input }} />
+      <div className="flex gap-2">
+        <Button variant="primary" disabled={busy} onClick={() => void answer("allow")}>
+          Allow
+        </Button>
+        <Button disabled={busy} onClick={() => void answer("deny")}>
+          Deny
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function QuestionCard({ questions, busy, onAnswer, onSkip }: { questions: ReturnType<typeof questionsOf>; busy: boolean; onAnswer: (answers: Record<string, string>) => void; onSkip: () => void }) {
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const toggle = (question: string, label: string, multi: boolean) =>
+    setPicked((current) => {
+      const had = current[question] ?? [];
+      const next = multi ? (had.includes(label) ? had.filter((l) => l !== label) : [...had, label]) : [label];
+      return { ...current, [question]: next };
+    });
+  const complete = questions.every((q) => (picked[q.question] ?? []).length > 0);
+  return (
+    <div className="grid gap-3 rounded-md border border-primary/40 bg-card p-3 text-[14px]" data-testid="question-card">
+      {questions.map((q) => (
+        <div key={q.question} className="grid gap-1.5">
+          {q.header && <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{q.header}</div>}
+          <div className="font-medium">{q.question}</div>
+          <div className="grid gap-1">
+            {q.options.map((option) => {
+              const on = (picked[q.question] ?? []).includes(option.label);
+              return (
+                <button
+                  key={option.label}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={busy}
+                  onClick={() => toggle(q.question, option.label, q.multiSelect)}
+                  className={cn("cursor-pointer rounded-md border px-2.5 py-1.5 text-left", on ? "border-primary bg-primary/10" : "border-border hover:bg-accent")}
+                >
+                  <div className="font-medium">{option.label}</div>
+                  {option.description && <div className="text-[13px] text-muted-foreground">{option.description}</div>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      <div className="flex gap-2">
+        <Button variant="primary" disabled={busy || !complete} onClick={() => onAnswer(Object.fromEntries(questions.map((q) => [q.question, (picked[q.question] ?? []).join(", ")])))}>
+          Answer
+        </Button>
+        <Button disabled={busy} onClick={onSkip}>
+          Skip
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The input: Enter sends, Shift+Enter makes a newline, and it grows with its text. */
+function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text: string) => Promise<void>; onStop: () => void }) {
+  const [text, setText] = useState("");
+  const area = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [text]);
+  const submit = () => {
+    const sent = text.trim();
+    if (!sent) return;
+    setText("");
+    void onSend(sent);
+  };
+  return (
+    <div className="flex items-end gap-2">
+      <textarea
+        ref={area}
+        rows={1}
+        value={text}
+        aria-label="Message"
+        placeholder="Message the agent (Enter sends, Shift+Enter for a new line)"
+        className="min-h-9 flex-1 resize-none rounded-md border border-border bg-card px-3 py-2 text-[15px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30"
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (inputKey(event.nativeEvent) !== "send") return;
+          event.preventDefault();
+          submit();
+        }}
+      />
+      {running ? (
+        <Button variant="danger" size="lg" onClick={onStop}>
+          <IconStop />
+          Stop
+        </Button>
+      ) : (
+        <Button variant="primary" size="lg" disabled={!text.trim()} onClick={submit}>
+          Send
+        </Button>
+      )}
+    </div>
+  );
+}

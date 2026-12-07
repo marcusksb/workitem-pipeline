@@ -347,6 +347,8 @@ pub struct Item {
     #[serde(flatten)]
     item: Workitem,
     session: bool,
+    /// The running session is a chat session (decision 105).
+    chat: bool,
     #[serde(flatten)]
     roles: Roles,
     /// Branch checked out in the item's worktree; `None` without a worktree.
@@ -386,18 +388,19 @@ async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Ses
                 .into_iter()
                 .map(|item| {
                     let board = boards.entry(item.board.clone()).or_insert_with(|| state.pipeline(workspace, &item.board).pipeline);
-                    let session = tmux::session_for(sessions, workspace, &item.dir).is_some();
+                    let found = tmux::session_for(sessions, workspace, &item.dir);
+                    let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty()));
                     let roles = roles_of(board.as_ref(), &item);
                     let repo = board.as_ref().and_then(|b| b.repo.clone());
-                    (item, session, roles, repo)
+                    (item, session, chat, roles, repo)
                 })
                 .collect();
             let worktrees = worktrees_of(boards.values().flatten().filter_map(|b| b.repo.clone())).await;
             let worktrees = &worktrees;
-            futures_util::future::join_all(items.into_iter().map(|(item, session, roles, repo)| async move {
+            futures_util::future::join_all(items.into_iter().map(|(item, session, chat, roles, repo)| async move {
                 let (branch, unpushed) = branch_of(repo.as_deref(), &item, worktrees).await;
                 let permission_pending = crate::permissions::pending(state, &item.workspace, &item.dir);
-                Item { item, session, roles, branch, unpushed, permission_pending }
+                Item { item, session, chat, roles, branch, unpushed, permission_pending }
             }))
             .await
         }
@@ -440,12 +443,13 @@ pub async fn item(
     let workspace = state.store.workspace(&workspace).ok_or(ApiError::not_found("workspace"))?;
     let (item, content) = workitem::read(&workspace, &dir).ok_or(ApiError::not_found("workitem"))?;
     let sessions = tmux::sessions(state.tmux_socket.as_deref()).await;
-    let session = tmux::session_for(&sessions, &workspace, &dir).is_some();
+    let found = tmux::session_for(&sessions, &workspace, &dir);
+    let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty()));
     let board = state.pipeline(&workspace, &item.board).pipeline;
     let roles = roles_of(board.as_ref(), &item);
     let repo = board.and_then(|b| b.repo);
     let (branch, unpushed) = branch_of(repo.as_deref(), &item, &worktrees_of(repo.clone()).await).await;
-    Ok(Json(Detail { item: Item { permission_pending: crate::permissions::pending(&state, &item.workspace, &item.dir), item, session, roles, branch, unpushed }, content }))
+    Ok(Json(Detail { item: Item { permission_pending: crate::permissions::pending(&state, &item.workspace, &item.dir), item, session, chat, roles, branch, unpushed }, content }))
 }
 
 /// The PR description and comments of a workitem, read live through `workitem-pr`.

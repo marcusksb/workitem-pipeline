@@ -1,0 +1,181 @@
+import { BANG_START } from "./bangCommand";
+
+/** The chat of a headless Claude session (decision 105): the lines of its output file, as the chat
+ *  WebSocket serves them, folded into what the chat shows. Lines that are not understood are ignored. */
+
+export type ToolResult = { text: string; isError: boolean };
+export type ToolCall = { id: string; name: string; input: Record<string, unknown>; result?: ToolResult };
+
+export type Turn = { kind: "user"; text: string } | { kind: "assistant"; text: string } | { kind: "tool"; call: ToolCall };
+
+/** A permission request that waits for the human (decision 106), as the `permission` frame carries it. */
+export type PermissionRequest = { id: string; tool_name: string; input: Record<string, unknown>; tool_use_id: string; asked_at: string };
+
+export type ChatState = {
+  turns: Turn[];
+  /** A turn is running: the last user message was not followed by a `result`. */
+  running: boolean;
+  requests: PermissionRequest[];
+  /** Where each tool call is in `turns`, by `tool_use_id`. */
+  tools: Record<string, number>;
+};
+
+export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {} };
+
+type Json = Record<string, unknown>;
+const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
+const blocks = (content: unknown): Json[] => (Array.isArray(content) ? content.filter(isObject) : []);
+
+/** The text of a tool result: a string, or the text blocks of a list. */
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  return blocks(content)
+    .map((block) => (typeof block.text === "string" ? block.text : ""))
+    .join("\n");
+}
+
+function withTurn(state: ChatState, turn: Turn): ChatState {
+  const tools = turn.kind === "tool" ? { ...state.tools, [turn.call.id]: state.turns.length } : state.tools;
+  return { ...state, turns: [...state.turns, turn], tools };
+}
+
+function withResult(state: ChatState, id: string, result: ToolResult): ChatState {
+  const at = state.tools[id];
+  const turn = state.turns[at];
+  if (turn?.kind !== "tool") return state;
+  const turns = state.turns.slice();
+  turns[at] = { kind: "tool", call: { ...turn.call, result } };
+  return { ...state, turns };
+}
+
+function userMessage(state: ChatState, message: Json): ChatState {
+  const content = message.content;
+  if (typeof content === "string") return content.trim() ? { ...withTurn(state, { kind: "user", text: content }), running: true } : state;
+  let next = state;
+  let text = "";
+  for (const block of blocks(content)) {
+    if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+      next = withResult(next, block.tool_use_id, { text: resultText(block.content), isError: block.is_error === true });
+    } else if (block.type === "text" && typeof block.text === "string") {
+      text += (text ? "\n" : "") + block.text;
+    }
+  }
+  return text.trim() ? { ...withTurn(next, { kind: "user", text }), running: true } : next;
+}
+
+function assistantMessage(state: ChatState, message: Json): ChatState {
+  let next = state;
+  for (const block of blocks(message.content)) {
+    if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+      next = withTurn(next, { kind: "assistant", text: block.text });
+    } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+      next = withTurn(next, { kind: "tool", call: { id: block.id, name: block.name, input: isObject(block.input) ? block.input : {} } });
+    }
+  }
+  return next;
+}
+
+/** Folds one line of the output, or one `permission` frame, into the chat. */
+export function applyLine(state: ChatState, line: string): ChatState {
+  let event: unknown;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return state;
+  }
+  if (!isObject(event)) return state;
+  if (event.type === "permission") {
+    const requests = Array.isArray(event.requests) ? event.requests.filter(isObject).filter((r) => typeof r.id === "string") : [];
+    return { ...state, requests: requests as unknown as PermissionRequest[] };
+  }
+  // What a subagent says stays inside its tool call.
+  if (event.parent_tool_use_id) return state;
+  if (event.type === "result") return { ...state, running: false };
+  if (!isObject(event.message)) return state;
+  if (event.type === "user") return userMessage(state, event.message);
+  if (event.type === "assistant") return assistantMessage(state, event.message);
+  return state;
+}
+
+/** One question of an `AskUserQuestion` call. */
+export type Question = { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] };
+
+/** The questions of an `AskUserQuestion` input; empty when it has none that can be shown. */
+export function questionsOf(input: Json): Question[] {
+  if (!Array.isArray(input.questions)) return [];
+  return input.questions.filter(isObject).flatMap((q) => {
+    if (typeof q.question !== "string") return [];
+    const options = Array.isArray(q.options) ? q.options.filter(isObject).filter((o) => typeof o.label === "string") : [];
+    return [
+      {
+        question: q.question,
+        header: typeof q.header === "string" ? q.header : "",
+        multiSelect: q.multiSelect === true,
+        options: options.map((o) => ({ label: o.label as string, description: typeof o.description === "string" ? o.description : "" })),
+      },
+    ];
+  });
+}
+
+/** The commands Claude asks the user to run with `! cmd`, found with the terminal's rule. A command continued over lines ends with `\`. */
+export function bangCommands(text: string): string[] {
+  const commands: string[] = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const match = BANG_START.exec(lines[i]);
+    if (!match) continue;
+    let command = lines[i].slice(match[0].length).trimEnd();
+    while (command.endsWith("\\") && i + 1 < lines.length) command = `${command.slice(0, -1).trimEnd()} ${lines[++i].trim()}`;
+    commands.push(command);
+  }
+  return commands;
+}
+
+/** The message that makes Claude run `command` through its Bash tool: a headless session has no `!` mode (decision 107). */
+export const runRequest = (command: string) => `Run this command with the Bash tool and show me the output:\n\n${command}`;
+
+/** What the input does with a key: Enter sends, Shift+Enter (and an IME composition) leaves it to the textarea. */
+export function inputKey(event: { key: string; shiftKey: boolean; isComposing?: boolean }): "send" | "newline" | "other" {
+  if (event.key !== "Enter" || event.isComposing) return "other";
+  return event.shiftKey ? "newline" : "send";
+}
+
+const str = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** The one line a tool card shows when closed. */
+export function toolSummary(call: ToolCall): string {
+  const { name, input } = call;
+  const first = (value: unknown) => str(value).split("\n")[0];
+  switch (name) {
+    case "Bash":
+      return first(input.command);
+    case "Read":
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+      return str(input.file_path);
+    case "Grep":
+    case "Glob":
+      return str(input.pattern);
+    case "WebFetch":
+      return str(input.url);
+    default:
+      return first(Object.values(input).find((value) => typeof value === "string"));
+  }
+}
+
+/** The `-`/`+` lines of one edit: the old text removed, the new added. */
+export function editLines(oldText: string, newText: string): { sign: "-" | "+"; text: string }[] {
+  const lines = (text: string, sign: "-" | "+") => (text === "" ? [] : text.split("\n").map((line) => ({ sign, text: line })));
+  return [...lines(oldText, "-"), ...lines(newText, "+")];
+}
+
+/** The edits an `Edit` or `MultiEdit` call makes. */
+export function editsOf(call: ToolCall): { sign: "-" | "+"; text: string }[][] {
+  const { input } = call;
+  if (call.name === "Edit") return [editLines(str(input.old_string), str(input.new_string))];
+  if (call.name === "MultiEdit" && Array.isArray(input.edits)) {
+    return input.edits.filter(isObject).map((edit) => editLines(str(edit.old_string), str(edit.new_string)));
+  }
+  return [];
+}

@@ -19,6 +19,7 @@ export const item = (over: Partial<Item>): Item => ({
   depends_on: [],
   created: "",
   session: false,
+  chat: false,
   gate: null,
   pr_watch: false,
   develops: false,

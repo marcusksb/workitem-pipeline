@@ -181,7 +181,7 @@ test("deep links and history navigate items and tabs", async ({ page }) => {
   await page.goto(base);
   await page.locator(".board").getByText("Demo blocked item").click();
   await expect(page).toHaveURL(/#demo\/T-1-demo$/);
-  await expect(page.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Agent" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Info" }).click();
   await expect(page).toHaveURL(/#demo\/T-1-demo\/info$/);
   await expect(page.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
@@ -562,7 +562,7 @@ test("quick search opens an item by Jira key, PR number or title, on its own boa
   await expect(search).toHaveCount(0);
 
   // The shortcut also works while the terminal has focus.
-  await page.goto(`${base.split("#")[0]}#demo/T-1-demo/terminal`);
+  await page.goto(`${base.split("#")[0]}#demo/T-1-demo/agent`);
   await page.locator(".detail .xterm").click();
   await page.keyboard.press("ControlOrMeta+k");
   await search.fill("#42");
@@ -844,4 +844,65 @@ test("a create session is a toast: spinner, amber while waiting, then a link to 
   await created.getByRole("button", { name: "Created: Made by the toast test" }).click();
   await expect(page).toHaveURL(/#demo\/T-9-made/);
   await expect(created).toHaveCount(0);
+});
+
+test("a chat session shows the conversation, takes messages, answers permissions and stops", async ({ page }) => {
+  const dir = join(ws, "T-10-chat");
+  const chat = join(dir, "chat");
+  mkdirSync(chat, { recursive: true });
+  writeFileSync(join(dir, "workitem.md"), "---\ntitle: Chat item\ntype: feature\nstage: in_development\nboard: default\napproved: true\nagent_status: working\nissue: T-10\n---\n\n# Chat\n");
+  const line = (event: unknown) => JSON.stringify(event);
+  const input = join(chat, "c1.in.jsonl");
+  const output = join(chat, "c1.out.jsonl");
+  writeFileSync(input, "");
+  writeFileSync(
+    output,
+    [
+      line({ type: "user", message: { role: "user", content: "start" } }),
+      line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Hello **there**" }, { type: "tool_use", id: "t1", name: "Bash", input: { command: "echo hi" } }] } }),
+      line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "hi" }] } }),
+      line({ type: "result", subtype: "success" }),
+    ].join("\n") + "\n",
+  );
+  // The stub agent answers every line of the input with a reply that never ends the turn.
+  const stub = join(dir, "stub.sh");
+  writeFileSync(
+    stub,
+    `tail -n 0 -f '${input}' | while IFS= read -r l; do printf '%s\\n' "$l" >> '${output}'; printf '%s\\n' '${line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Stub reply" }] } })}' >> '${output}'; done\n`,
+  );
+  execFileSync("tmux", ["-L", socket, "new-session", "-d", "-s", "wi-T-10-chat", "sh", stub, ";", "set-option", "@workitem_workspace", ws, ";", "set-option", "@workitem_chat", "c1"]);
+
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Demo blocked item");
+  await page.goto(`${base.split("#")[0]}#demo/T-10-chat/agent`);
+  const panel = page.getByTestId("chat");
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText("Hello")).toBeVisible();
+  await expect(panel.locator("strong", { hasText: "there" })).toBeVisible();
+  await expect(page.locator(".detail .xterm")).toHaveCount(0);
+  const card = panel.locator("details", { hasText: "echo hi" });
+  await expect(card).toContainText("done");
+  await card.locator("summary").click();
+  await expect(card.locator("pre").last()).toHaveText("hi");
+
+  // Enter sends, Shift+Enter writes a new line; the turn then runs, so Stop shows.
+  const box = panel.getByRole("textbox", { name: "Message" });
+  await box.fill("first");
+  await box.press("Shift+Enter");
+  await box.pressSequentially("second");
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  await expect(panel.getByText("Stub reply")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Stop" })).toBeVisible();
+  expect(readFileSync(input, "utf8")).toContain("first\\nsecond");
+
+  // A permission request waits as a card; Allow answers the open call.
+  const asked = page.request.post(`${base.split("#")[0]}api/mcp/demo/T-10-chat?chat=true`, {
+    data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "permission", arguments: { tool_name: "Bash", input: { command: "rm -rf build" }, tool_use_id: "t2" } } },
+  });
+  const request = panel.getByTestId("permission-card");
+  await expect(request).toContainText("rm -rf build");
+  await request.getByRole("button", { name: "Allow" }).click();
+  expect(JSON.stringify(await (await asked).json())).toContain("allow");
+  await expect(request).toHaveCount(0);
 });

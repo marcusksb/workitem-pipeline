@@ -80,6 +80,36 @@ export const api = {
 /** URL of one file in a workitem folder; `path` is relative and `/`-separated. */
 export const fileUrl = (item: Item, path: string) => `${itemUrl(item)}/files/${path.split("/").map(segment).join("/")}`;
 
+/** The session a chat belongs to: an item's or a planning session's (decision 105). */
+export type ChatTarget = { workspace: string; item: string } | { workspace: string; plan: string };
+
+/** The chat of a session path as `TerminalPage` gets it (`terminal/<workspace>/<dir>` or `session/<workspace>/wi-plan-<id>`), if it can be one. */
+export function chatTargetOf(path: string): ChatTarget | null {
+  const [kind, workspace, name] = path.split("/").map(decodeURIComponent);
+  if (!workspace || !name) return null;
+  if (kind === "terminal") return { workspace, item: name };
+  return kind === "session" && name.startsWith("wi-plan-") ? { workspace, plan: name.slice("wi-plan-".length) } : null;
+}
+
+const chatUrl = (target: ChatTarget, route: string) =>
+  "plan" in target
+    ? `${planUrl(target.workspace, target.plan)}/chat/${route}`
+    : `/api/workitems/${segment(target.workspace)}/${segment(target.item)}/chat/${route}`;
+
+export const chatApi = {
+  message: (target: ChatTarget, text: string) => request<void>("POST", chatUrl(target, "message"), { text }),
+  interrupt: (target: ChatTarget) => request<void>("POST", chatUrl(target, "interrupt")),
+  /** Answers a permission request; `answers` are the choices of an `AskUserQuestion`, by question. */
+  answer: (target: ChatTarget, id: string, behavior: "allow" | "deny", answers?: Record<string, string>) =>
+    request<void>("POST", chatUrl(target, "permission"), { id, behavior, answers }),
+};
+
+export const chatSocketUrl = (target: ChatTarget) => {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const [route, name] = "plan" in target ? ["chat-plan", target.plan] : ["chat", target.item];
+  return `${scheme}://${location.host}/ws/${route}/${segment(target.workspace)}/${segment(name)}`;
+};
+
 /** Path of a terminal socket: a workitem's session, or a `wi-new-*` or `wi-plan-*` session. */
 export const itemTerminal = (workspace: string, dir: string) => `terminal/${segment(workspace)}/${segment(dir)}`;
 export const agentTerminal = (workspace: string, name: string) => `session/${segment(workspace)}/${segment(name)}`;

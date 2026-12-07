@@ -2,10 +2,10 @@
  * shown (`page=active` instead of a board: the Active Items page), `?plan=<workspace>/<id>` for an open planning session (instead of an item). `workspace=` is left out when the item or
  * plan already names it. */
 
-export type Tab = "brief" | "info" | "follow-ups" | "files" | "pr" | "dependencies" | "children" | "terminal" | "costs";
+export type Tab = "brief" | "info" | "follow-ups" | "files" | "pr" | "dependencies" | "children" | "agent" | "costs";
 export type Route = { item?: { workspace: string; dir: string }; tab?: Tab; workspace?: string; board?: string; activeItems?: boolean; plan?: { workspace: string; id: string } };
 
-const TABS: Tab[] = ["brief", "info", "follow-ups", "files", "pr", "dependencies", "children", "terminal", "costs"];
+const TABS: Tab[] = ["brief", "info", "follow-ups", "files", "pr", "dependencies", "children", "agent", "costs"];
 
 /** Parses the location hash into a route; unknown or incomplete paths yield an empty route. */
 export function readRoute(hash: string = location.hash): Route {
@@ -26,7 +26,9 @@ export function readRoute(hash: string = location.hash): Route {
     .filter((part) => part !== "");
   if (parts.length < 2) return route;
   route.item = { workspace: parts[0], dir: parts[1] };
-  if (TABS.includes(parts[2] as Tab)) route.tab = parts[2] as Tab;
+  // `terminal` is the old name of the Agent tab; links to it keep working.
+  const tab = parts[2] === "terminal" ? "agent" : parts[2];
+  if (TABS.includes(tab as Tab)) route.tab = tab as Tab;
   return route;
 }
 

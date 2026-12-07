@@ -21,6 +21,7 @@ import { IssueBadge } from "./LinkBadges";
 import { ActionBar, ErrorText, Muted, prose, scroll, SidePanel } from "./parts";
 import { STAGE_DOT } from "./tone";
 import { Tab } from "./url";
+import { Chat } from "./Chat";
 import { Terminal } from "./Terminal";
 import { usePolling } from "./usePolling";
 import { useRun } from "./useRun";
@@ -161,7 +162,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const blockedChildren = children.filter(isBlocked).length;
   const waitsOn = openDependencies(live, items, pipelines).length;
   /** A blocked parent without a session is most likely held up by its children (the features board's watcher blocks it for them). */
-  const tab = routeTab ?? (!live.session && isBlocked(live) && blockedChildren > 0 ? "children" : live.session || isBlocked(live) ? "terminal" : "brief");
+  const tab = routeTab ?? (!live.session && isBlocked(live) && blockedChildren > 0 ? "children" : live.session || isBlocked(live) ? "agent" : "brief");
   const kindIcon = KIND_ICONS[live.kind.trim().toLowerCase()];
   const path = itemTerminal(item.workspace, item.dir);
   const edit = () => {
@@ -180,12 +181,12 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const startAgent = () =>
     runner.run("Start session", async () => {
       await api.startSession(live);
-      if (mounted.current) onTab("terminal");
+      if (mounted.current) onTab("agent");
     });
   const discuss = () =>
     runner.run("Discuss brief", async () => {
       await api.discussBrief(live);
-      if (mounted.current) onTab("terminal");
+      if (mounted.current) onTab("agent");
     });
 
   return (
@@ -210,7 +211,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
           </Properties>
           {isBlocked(live) && <BlockedBar item={live} runner={runner} onStartAgent={live.session ? undefined : startAgent} />}
           {live.gate && <GateBar item={live} gate={live.gate} runner={runner} onDiscuss={live.session ? undefined : discuss} />}
-          <StageActions item={live} onDone={() => void reload()} onSession={() => mounted.current && onTab("terminal")} />
+          <StageActions item={live} onDone={() => void reload()} onSession={() => mounted.current && onTab("agent")} />
           {runner.error && <ErrorText>{runner.error}</ErrorText>}
           {error && <ErrorText>{error}</ErrorText>}
         </div>
@@ -252,9 +253,9 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
                   {blockedChildren > 0 && <Badge variant="danger">{blockedChildren}</Badge>}
                 </TabsTrigger>
               )}
-              <TabsTrigger value="terminal">
+              <TabsTrigger value="agent">
                 <IconTerminalSquare />
-                Terminal
+                Agent
               </TabsTrigger>
               <TabsTrigger value="costs">
                 <IconDollar />
@@ -357,9 +358,9 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
               <Children items={children} onSelect={onSelect} onDone={() => void reload()} />
             </TabsContent>
           )}
-          <TabsContent value="terminal" className="flex min-h-0 flex-col pb-4">
+          <TabsContent value="agent" className="flex min-h-0 flex-col pb-4">
             <AgentActions item={live} onDone={() => void reload()} />
-            {live.session && <Terminal path={path} />}
+            {live.session && (live.chat ? <Chat key={path} target={{ workspace: live.workspace, item: live.dir }} /> : <Terminal path={path} />)}
           </TabsContent>
         </Tabs>
       </div>

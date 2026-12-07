@@ -3,7 +3,7 @@ import { api } from "./api";
 import { Dialog, DialogForm, Field, submitOnEnter } from "./Dialog";
 import { boardLabel } from "./boardState";
 import { ErrorText, Muted } from "./parts";
-import { AGENT_KINDS, Agent, AgentKind, AgentSettings, Pipelines, Workspace } from "./types";
+import { AGENT_KINDS, Agent, AgentKind, AgentSettings, Pipelines, SessionUi, Workspace } from "./types";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 
@@ -90,6 +90,7 @@ export function SettingsDialog({ workspace, onClose, onSaved }: { workspace: Wor
   const [command, setCommand] = useState(workspace.agent?.command ?? "");
   const [settings, setSettings] = useState<AgentSettings>();
   const [editingDefault, setEditingDefault] = useState(false);
+  const [sessionUi, setSessionUi] = useState<SessionUi>(workspace.session_ui ?? "terminal");
   const [tracker, setTracker] = useState(workspace.issue_tracker);
   const [account, setAccount] = useState(workspace.github_account ?? "");
   const [context, setContext] = useState(workspace.bkt_context ?? "");
@@ -97,10 +98,12 @@ export function SettingsDialog({ workspace, onClose, onSaved }: { workspace: Wor
   useEffect(() => {
     if (!editingDefault) api.agentSettings().then(setSettings, (e) => setError(message(e)));
   }, [editingDefault]);
+  /** A chat needs Claude: the agent set here, else the default one. */
+  const claude = (kind || settings?.agent?.kind || "claude") === "claude";
   const save = async (event: FormEvent) => {
     event.preventDefault();
     try {
-      await api.updateWorkspace(workspace.name, { agent: agentOf(kind, command), issue_tracker: tracker, github_account: account, bkt_context: context });
+      await api.updateWorkspace(workspace.name, { agent: agentOf(kind, command), session_ui: claude ? sessionUi : "terminal", issue_tracker: tracker, github_account: account, bkt_context: context });
       onSaved();
     } catch (e) {
       setError(message(e));
@@ -118,6 +121,17 @@ export function SettingsDialog({ workspace, onClose, onSaved }: { workspace: Wor
           <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setEditingDefault(true)} disabled={!settings}>
             Edit the default of all workspaces
           </button>
+        </Muted>
+        <Field label="Session UI">
+          <NativeSelect value={sessionUi} onChange={(e) => setSessionUi(e.target.value as SessionUi)} disabled={!claude}>
+            <option value="terminal">Terminal</option>
+            <option value="chat">Chat</option>
+          </NativeSelect>
+        </Field>
+        <Muted>
+          {claude
+            ? "What item and planning sessions show in the Agent tab: the agent's terminal, or a chat (Claude runs headless, and asks before it uses a tool). Applies to sessions started from now on."
+            : "A chat needs the Claude agent."}
         </Muted>
         <Field label="Issue tracker">
           <NativeSelect value={tracker} onChange={(e) => setTracker(e.target.value)}>
