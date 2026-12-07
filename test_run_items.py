@@ -75,6 +75,21 @@ class RunItemsTest(unittest.TestCase):
         self.assertIn("handler_attempts: 1\n", text)
         self.assertIn("handler_progress: 2\n", text)
 
+    def test_a_start_after_progress_counts_a_hand_over(self):
+        text = self.run_items("handler_attempts: 1\nhandler_progress: 1\nself_review_round: 2\n",
+                              "--progress", "self_review_round")
+        self.assertIn("handler_handovers: 1\n", text)
+
+    def test_hand_overs_past_the_cap_no_longer_start_the_attempts_over(self):
+        text = self.run_items("handler_attempts: 3\nhandler_progress: 2\nhandler_handovers: 3\nself_review_round: 3\n",
+                              "--progress", "self_review_round")
+        self.assertIn("agent_status: blocked: max attempts reached in stage build", text)
+
+    def test_a_bad_option_is_refused(self):
+        for args in (["--progress"], ["--progres", "self_review_round"]):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_items("handler_attempts: 3\n", *args)
+
 
 if __name__ == "__main__":
     unittest.main()
