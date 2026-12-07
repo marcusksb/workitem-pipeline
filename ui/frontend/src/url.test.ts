@@ -69,3 +69,12 @@ describe("routeHash", () => {
     expect(readRoute("#?plan=abc")).toEqual({});
   });
 });
+
+describe("needs-input", () => {
+  it("round-trips next to a workspace and an item", () => {
+    const route = { item: { workspace: "app", dir: "x-1" }, tab: "follow-ups" as const, needsInput: true };
+    expect(routeHash(route)).toBe("#app/x-1/follow-ups?needs-input=1");
+    expect(readRoute(routeHash(route))).toEqual(route);
+    expect(readRoute("#?workspace=app&needs-input=1")).toEqual({ workspace: "app", needsInput: true });
+  });
+});

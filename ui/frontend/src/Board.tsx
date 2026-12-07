@@ -8,7 +8,7 @@ import { Choice, Dialog, DialogForm } from "./Dialog";
 import { FollowUpsChip } from "./FollowUpsChip";
 import { LinkBadges } from "./LinkBadges";
 import { PrStatus } from "./PrStatus";
-import { IconAlert, IconPause, IconPlay, IconSettings, IconTrash } from "./icons";
+import { IconAlert, IconBoard, IconPause, IconPlay, IconSettings, IconTrash } from "./icons";
 import { ErrorText, Muted } from "./parts";
 import { StageSource } from "./StageSource";
 import { STAGE_DOT } from "./tone";
@@ -138,8 +138,9 @@ function DependencyBadge({ count, onOpen }: { count: number; onOpen: () => void 
   );
 }
 
-/** `where`: board and stage of a child shown under its parent outside its own column. */
-function Card({ item, selected, onSelect, showWorkspace, waitsOn, onDependencies, onFollowUps, onParent, where, depth = 0 }: { item: Item; selected: boolean; onSelect: () => void; showWorkspace: boolean; waitsOn: Item[]; onDependencies: () => void; onFollowUps: () => void; onParent?: () => void; where?: string; depth?: number }) {
+/** `where`: board and stage of a child shown under its parent outside its own column. `boardHeader`: a header section naming the
+ * board, for cards shown away from their board. */
+export function Card({ item, selected, onSelect, showWorkspace, waitsOn, onDependencies, onFollowUps, onParent, where, boardHeader, depth = 0 }: { item: Item; selected: boolean; onSelect: () => void; showWorkspace: boolean; waitsOn: Item[]; onDependencies: () => void; onFollowUps: () => void; onParent?: () => void; where?: string; boardHeader?: { label: string; color: string }; depth?: number }) {
   const icon = KIND_ICONS[item.kind.trim().toLowerCase()];
   return (
     <div
@@ -162,6 +163,14 @@ function Card({ item, selected, onSelect, showWorkspace, waitsOn, onDependencies
         }
       }}
     >
+      {boardHeader && (
+        <div className="-mx-3 -mt-2.5 flex min-w-0 items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+          <span className="flex size-4 flex-none items-center justify-center rounded-[4px]" style={{ color: boardHeader.color, backgroundColor: `color-mix(in srgb, ${boardHeader.color} 16%, transparent)` }}>
+            <IconBoard />
+          </span>
+          <span className="truncate" title={boardHeader.label}>{boardHeader.label}</span>
+        </div>
+      )}
       <div className="text-[15.5px] leading-[1.4] font-medium [overflow-wrap:anywhere] group-data-[view=list]/board:order-1 group-data-[view=list]/board:min-w-0 group-data-[view=list]/board:flex-[1_1_240px]">
         {icon && <span className="mr-1.5 text-sm leading-none" title={item.kind}>{icon}</span>}
         {item.title}

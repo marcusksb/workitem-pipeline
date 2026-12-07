@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, blockedKey, boardNames, parseBoards, pickBoard, byStage, columnsFor, isBlocked, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
+import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, needsInputSections, blockedKey, boardNames, parseBoards, pickBoard, byStage, columnsFor, isBlocked, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -478,5 +478,39 @@ describe("parseBoards", () => {
     expect(parseBoards("[1]")).toEqual({});
     expect(parseBoards("null")).toEqual({});
     expect(parseBoards('{"w1":"b","w2":3}')).toEqual({ w1: "b" });
+  });
+});
+
+describe("needsInputSections", () => {
+  const pipelines: Pipelines = {
+    app: [
+      { name: "default", pipeline: null, error: null, watched: [], paused: [], problems: {} },
+      { name: "research", pipeline: null, error: null, watched: [], paused: [], problems: {} },
+    ],
+  };
+  const followUp = ["Deploy"];
+
+  it("puts an item that is blocked, has a session and follow-ups in Blocked only", () => {
+    const all = item({ dir: "a", agent_status: "blocked: q", session: true, follow_ups: followUp });
+    const sections = needsInputSections([all], pipelines);
+    expect(sections.blocked).toEqual([all]);
+    expect(sections.running).toEqual([]);
+    expect(sections.followUps).toEqual([]);
+  });
+
+  it("puts a session item with follow-ups in Running only and leaves out the rest", () => {
+    const running = item({ dir: "a", session: true, follow_ups: followUp });
+    const open = item({ dir: "b", follow_ups: followUp });
+    const sections = needsInputSections([running, open, item({ dir: "c" })], pipelines);
+    expect(sections.running).toEqual([running]);
+    expect(sections.followUps).toEqual([open]);
+    expect(sections.blocked).toEqual([]);
+  });
+
+  it("includes the items of every board, ordered by board, then title", () => {
+    const b = item({ dir: "b", title: "B", board: "research", agent_status: "blocked: x" });
+    const z = item({ dir: "z", title: "Z", board: "default", agent_status: "blocked: x" });
+    const a = item({ dir: "a", title: "A", board: "default", agent_status: "blocked: x" });
+    expect(needsInputSections([b, z, a], pipelines).blocked.map((i) => i.dir)).toEqual(["a", "z", "b"]);
   });
 });

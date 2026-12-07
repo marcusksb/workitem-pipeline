@@ -184,6 +184,24 @@ export function blockedByBoard(items: Item[], pipelines: Pipelines | undefined):
   return itemsByBoard(items.filter(isBlocked), pipelines);
 }
 
+/**
+ * The items that need a look, each in the first section it matches: blocked, then running (a live
+ * session), then open follow-ups. A section lists its items by board, then title.
+ */
+export function needsInputSections(items: Item[], pipelines: Pipelines | undefined): { blocked: Item[]; running: Item[]; followUps: Item[] } {
+  const sections = { blocked: [] as Item[], running: [] as Item[], followUps: [] as Item[] };
+  for (const item of items) {
+    if (isBlocked(item)) sections.blocked.push(item);
+    else if (item.session) sections.running.push(item);
+    else if (item.follow_ups.length > 0) sections.followUps.push(item);
+  }
+  const boards = boardNames(pipelines, [...new Set(items.map((i) => i.workspace))]);
+  const byBoardThenTitle = (a: Item, b: Item) =>
+    boards.indexOf(shownBoard(a, pipelines)) - boards.indexOf(shownBoard(b, pipelines)) || a.title.localeCompare(b.title);
+  for (const list of Object.values(sections)) list.sort(byBoardThenTitle);
+  return sections;
+}
+
 /** Number of `items` on each board, counting each on the board it is shown on. */
 export function itemsByBoard(items: Item[], pipelines: Pipelines | undefined): Record<string, number> {
   const counts: Record<string, number> = {};
