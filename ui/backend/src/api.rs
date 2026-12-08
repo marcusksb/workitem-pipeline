@@ -460,7 +460,7 @@ pub async fn item(
     let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
     let found = tmux::session_for(&sessions, &workspace, &dir);
     let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty() && !dead.contains(&s.name)));
-    let switch_to = switch_to(&workspace, found, chat);
+    let switch_to = switch_to(&workspace, found.filter(|s| !dead.contains(&s.name)), chat);
     let board = state.pipeline(&workspace, &item.board).pipeline;
     let roles = roles_of(board.as_ref(), &item);
     let repo = board.and_then(|b| b.repo);

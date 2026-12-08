@@ -76,6 +76,9 @@ pub async fn switch_item(state: &AppState, session: &str, workspace: &Workspace,
     let socket = state.tmux_socket.as_deref();
     let group = tmux::pane_pid(socket, session).await;
     tmux::kill(socket, session).await;
+    if tmux::sessions(socket).await.iter().any(|s| s.name == session) {
+        return Err(format!("session {session} did not end"));
+    }
     if let Some(group) = group {
         tmux::wait_exited(&group, std::time::Duration::from_secs(10)).await;
     }
