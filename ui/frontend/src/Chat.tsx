@@ -304,6 +304,8 @@ function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text
     <div className="flex items-end gap-2 rounded-lg border border-border bg-card p-2 shadow-sm focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
       <textarea
         ref={area}
+        // Opening the Agent tab mounts the chat, so the human can type right away, as in the terminal.
+        autoFocus
         rows={2}
         value={text}
         aria-label="Message"

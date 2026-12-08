@@ -877,6 +877,9 @@ test("a chat session shows the conversation, takes messages, answers permissions
   await page.goto(`${base.split("#")[0]}#demo/T-10-chat/agent`);
   const panel = page.getByTestId("chat");
   await expect(panel).toBeVisible();
+  // The input has focus when the tab opens.
+  const box = panel.getByRole("textbox", { name: "Message" });
+  await expect(box).toBeFocused();
   await expect(panel.getByText("Hello")).toBeVisible();
   await expect(panel.locator("strong", { hasText: "there" })).toBeVisible();
   await expect(page.locator(".detail .xterm")).toHaveCount(0);
@@ -886,7 +889,6 @@ test("a chat session shows the conversation, takes messages, answers permissions
   await expect(card.locator("pre").last()).toHaveText("hi");
 
   // Enter sends, Shift+Enter writes a new line; the turn then runs, so Stop shows.
-  const box = panel.getByRole("textbox", { name: "Message" });
   await box.fill("first");
   await box.press("Shift+Enter");
   await box.pressSequentially("second");
