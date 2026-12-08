@@ -4,9 +4,13 @@ import { isBlocked } from "./boardState";
 import { resumable } from "./runStats";
 import { Item, Run } from "./types";
 import { useRun } from "./useRun";
-import { IconBot, IconHistory, IconPlay, IconStop, IconUnlock } from "./icons";
+import { IconBot, IconHistory, IconMessage, IconPlay, IconStop, IconTerminalSquare, IconUnlock } from "./icons";
 import { ActionBar } from "./parts";
 import { Button } from "@/components/ui/button";
+
+/** A turn runs while the item is `working`; moving the session then cuts it off. The terminal may be mid-work too. */
+const switchConfirm = (item: Item) =>
+  item.agent_status === "working" ? `The agent is working. Moving "${item.title}" to the ${item.switch_to} cuts off what it is doing. Continue?` : undefined;
 
 /** Agent controls shown above the terminal; the backend enforces the same rules. */
 export function AgentActions({ item, onDone }: { item: Item; onDone: () => void }) {
@@ -52,6 +56,16 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
         <Button disabled={busy} onClick={() => run("Clear blocked", () => api.clearBlocked(item))}>
           <IconUnlock />
           Clear blocked
+        </Button>
+      )}
+      {item.switch_to && (
+        <Button
+          disabled={busy}
+          title={item.switch_to === "terminal" ? "End the chat and continue the same conversation in the terminal" : "End the terminal and continue the same conversation in the chat"}
+          onClick={() => run("Switch session", () => api.switchSession(item, item.switch_to!), switchConfirm(item))}
+        >
+          {item.switch_to === "terminal" ? <IconTerminalSquare /> : <IconMessage />}
+          {item.switch_to === "terminal" ? "Open in terminal" : "Back to chat"}
         </Button>
       )}
       {item.session && (

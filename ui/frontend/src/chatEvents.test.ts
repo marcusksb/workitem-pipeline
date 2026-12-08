@@ -34,6 +34,15 @@ describe("applyLine", () => {
     expect(fold({ type: "session_start" }, user("hello")).running).toBe(true);
   });
 
+  it("shows where the session moved to the terminal and back, and a turn the terminal cut off ends", () => {
+    const state = fold(user("go"), { type: "workload_switch", to: "terminal" }, { type: "workload_switch", to: "chat" }, { type: "session_start" });
+    expect(state.turns.slice(1)).toEqual([
+      { kind: "switch", to: "terminal" },
+      { kind: "switch", to: "chat" },
+    ]);
+    expect(state.running).toBe(false);
+  });
+
   it("pairs a tool call with its result by id, whatever comes between", () => {
     const state = fold(
       user("go"),

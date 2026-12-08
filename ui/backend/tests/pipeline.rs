@@ -3312,3 +3312,71 @@ async fn a_planning_session_has_its_own_permission_endpoint_and_waits_while_it_i
     assert_eq!(status_code, StatusCode::NOT_FOUND);
     assert_eq!(post(&w, "/api/plans/app/ffffff/chat/permission", r#"{"id":"x","behavior":"allow"}"#).await.0, StatusCode::NOT_FOUND);
 }
+
+fn clear_args_log(w: &World) {
+    for entry in fs::read_dir(w.dir.path().join("logs")).unwrap().flatten() {
+        fs::remove_file(entry.path()).unwrap();
+    }
+}
+
+fn chat_tag(w: &World, session: &str) -> String {
+    let tag = std::process::Command::new("tmux").args(["-L", &w.tmux.0, "show-options", "-v", "-t", &format!("={session}:"), "@workitem_chat"]).output().unwrap();
+    String::from_utf8_lossy(&tag.stdout).trim().to_string()
+}
+
+#[tokio::test]
+async fn a_session_moves_between_chat_and_terminal_as_one_run() {
+    let w = world();
+    let dir = "T-60-switch";
+    let session = format!("wi-{dir}");
+    let switch = format!("/api/workitems/app/{dir}/switch");
+    write_item(&w.ws, dir, "ready_for_development", "");
+    chat_workspace(&w).await;
+    let (status, _) = post(&w, &switch, r#"{"to":"terminal"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "no session yet");
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the chat started", || !chat_tag(&w, &session).is_empty()).await;
+    let id = chat_tag(&w, &session);
+    eventually("the agent ran", || args_log(&w).contains("argc=")).await;
+    assert!(state(&w, "items").await.contains(r#""switch_to":"terminal""#));
+    let (status, body) = post(&w, &switch, r#"{"to":"chat"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("already runs as a chat"), "{body}");
+    let (status, body) = post(&w, &switch, r#"{"to":"terminal"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("transcript"), "Claude has written none yet: {body}");
+
+    let projects = w.state.claude_projects.clone().unwrap();
+    fs::create_dir_all(projects.join("p")).unwrap();
+    fs::write(projects.join(format!("p/{id}.jsonl")), "").unwrap();
+    set_status(&w.ws, dir, "blocked: asking permission");
+    clear_args_log(&w);
+    let (status, body) = post(&w, &switch, r#"{"to":"terminal"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the terminal agent ran", || args_log(&w).contains("argc=")).await;
+    let log = args_log(&w);
+    assert!(log.contains(&format!("resume={id}")) && !log.contains("flag=-p") && !log.contains("session_id="), "{log}");
+    assert_eq!(chat_tag(&w, &session), "", "a terminal session carries no chat id");
+    assert_eq!(field(&w.ws, dir, "agent_status"), "working");
+    let items = state(&w, "items").await;
+    assert!(items.contains(r#""chat":false"#) && items.contains(r#""switch_to":"chat""#), "{items}");
+    let out = fs::read_to_string(chat_out(&w.ws.join(dir).join("chat"))).unwrap();
+    assert!(out.trim_end().ends_with(r#"{"type":"workload_switch","to":"terminal"}"#), "{out}");
+    let runs = fs::read_to_string(w.ws.join(dir).join("runs.jsonl")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "the same run continues: {runs}");
+    let (status, body) = post(&w, &switch, r#"{"to":"terminal"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    clear_args_log(&w);
+    let (status, body) = post(&w, &switch, r#"{"to":"chat"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the headless agent ran", || args_log(&w).contains("argc=")).await;
+    let log = args_log(&w);
+    assert!(log.contains(&format!("resume={id}")) && log.contains("flag=-p") && log.contains("flag=--input-format"), "{log}");
+    assert_eq!(chat_tag(&w, &session), id, "same conversation, same files");
+    assert_eq!(field(&w.ws, dir, "agent_status"), "blocked: waiting for input");
+    let out = fs::read_to_string(chat_out(&w.ws.join(dir).join("chat"))).unwrap();
+    assert!(out.contains(r#"{"type":"workload_switch","to":"chat"}"#) && out.trim_end().ends_with(r#"{"type":"session_start"}"#), "{out}");
+    assert_eq!(fs::read_to_string(w.ws.join(dir).join("runs.jsonl")).unwrap().lines().count(), 1);
+}

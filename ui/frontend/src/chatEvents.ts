@@ -6,7 +6,12 @@ import { BANG_START } from "./bangCommand";
 export type ToolResult = { text: string; isError: boolean };
 export type ToolCall = { id: string; name: string; input: Record<string, unknown>; result?: ToolResult };
 
-export type Turn = { kind: "user"; text: string } | { kind: "assistant"; text: string } | { kind: "tool"; call: ToolCall };
+export type Turn =
+  | { kind: "user"; text: string }
+  | { kind: "assistant"; text: string }
+  | { kind: "tool"; call: ToolCall }
+  /** Where the session moved to the terminal or back (decision 108); the terminal's turns are not shown. */
+  | { kind: "switch"; to: "chat" | "terminal" };
 
 /** A permission request that waits for the human (decision 107), as the `permission` frame carries it. */
 export type PermissionRequest = { id: string; tool_name: string; input: Record<string, unknown>; tool_use_id: string; asked_at: string };
@@ -109,6 +114,7 @@ export function applyLine(state: ChatState, line: string): ChatState {
     const requests = Array.isArray(event.requests) ? event.requests.filter(isObject).filter((r) => typeof r.id === "string").map((r) => ({ ...r, input: isObject(r.input) ? r.input : {} })) : [];
     return { ...state, requests: requests as unknown as PermissionRequest[] };
   }
+  if (event.type === "workload_switch") return withTurn(state, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
   // What a subagent says stays inside its tool call.
   if (event.parent_tool_use_id) return state;
   // Text Claude Code adds as a user message is not the human's: a loaded skill's instructions,

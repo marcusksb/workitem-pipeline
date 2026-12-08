@@ -358,6 +358,62 @@ pub async fn resume_session(
     Ok((StatusCode::ACCEPTED, Json(Launched { session })))
 }
 
+/// Which mode the item's session is moved to.
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Terminal,
+    Chat,
+}
+
+#[derive(Deserialize)]
+pub struct Switch {
+    to: Mode,
+}
+
+/// Moves the item's live session between the chat and the terminal (decision 108): the same
+/// conversation continues in the other mode. The old session is gone once the new one starts, so
+/// a failed start blocks the item with the cause instead of letting the dispatcher start a fresh
+/// handler over the conversation.
+pub async fn switch_session(
+    State(state): State<Shared>,
+    UrlPath((workspace, dir)): UrlPath<(String, String)>,
+    Json(Switch { to }): Json<Switch>,
+) -> Result<(StatusCode, Json<Launched>)> {
+    let (workspace, path, item) = find(&state, &workspace, &dir)?;
+    let _busy = state.busy.lock().await;
+    let socket = state.tmux_socket.as_deref();
+    let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
+    let session = format!("wi-{dir}");
+    let live = tmux::named(&sessions, &workspace, &session).filter(|s| !dead.contains(&s.name)).ok_or_else(|| conflict("no session is running"))?;
+    let to_chat = to == Mode::Chat;
+    if to_chat != live.chat.is_empty() {
+        return Err(conflict(format!("the session already runs as a {}", if to_chat { "chat" } else { "terminal" })));
+    }
+    // Only a Claude run carries a conversation that the other mode can continue.
+    let record = crate::runs::last(&workspace.dir.join(&dir)).filter(|r| r.session_id == live.run).ok_or_else(|| conflict("the session is not the item's last Claude run"))?;
+    if to_chat && !launch::headless(&workspace, crate::config::AgentKind::Claude) {
+        return Err(conflict("this workspace does not run chat sessions"));
+    }
+    if !Path::new(&record.cwd).is_dir() {
+        return Err(conflict(format!("{} no longer exists", record.cwd)));
+    }
+    if !state.claude_projects.as_deref().is_some_and(|projects| crate::runs::transcript_exists(projects, &record.session_id)) {
+        return Err(conflict("Claude does not keep a transcript of this session yet"));
+    }
+    let repo = repo_of(&state, &workspace, &item)?;
+    let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
+    // A chat resume runs no turn until the human writes, so no `Stop` hook would end a `working`
+    // (decision 105); this also drops a permission block of the headless session being killed.
+    set_status(&path, if to_chat { crate::chat::WAITING_FOR_INPUT } else { "working" }).map_err(internal)?;
+    if let Err(e) = launch::switch_item(&state, &session, &workspace, &place, &record, to_chat).await {
+        let message = format!("cannot switch {dir}: {e}");
+        let _ = set_status(&path, &format!("blocked: {}", message.lines().next().unwrap_or_default()));
+        return Err(conflict(message));
+    }
+    Ok((StatusCode::ACCEPTED, Json(Launched { session })))
+}
+
 /// Like `start_session`, but the agent opens on the brief and plan so the human can discuss
 /// and adjust them.
 pub async fn discuss_brief(

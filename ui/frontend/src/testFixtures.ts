@@ -20,6 +20,7 @@ export const item = (over: Partial<Item>): Item => ({
   created: "",
   session: false,
   chat: false,
+  switch_to: null,
   gate: null,
   pr_watch: false,
   develops: false,

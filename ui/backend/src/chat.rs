@@ -95,6 +95,19 @@ impl Chat {
     }
 }
 
+/// Appends the marker that says where a conversation's mode changed (decision 108); the chat
+/// shows it as a divider. Best effort: a missing marker only loses the divider.
+pub fn mark_switch(dir: &Path, id: &str, to_chat: bool) {
+    if !valid_conversation(id) {
+        return;
+    }
+    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(Chat { dir: dir.to_path_buf(), id: id.to_string() }.output()) else {
+        return;
+    };
+    // Never glue it to a line the killed session left unfinished.
+    let _ = file.write_all(format!("\n{}\n", json!({ "type": "workload_switch", "to": if to_chat { "chat" } else { "terminal" } })).as_bytes());
+}
+
 /// A user turn in Claude's stream-json input.
 pub fn user_line(text: &str) -> String {
     json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()

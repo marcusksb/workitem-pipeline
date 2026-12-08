@@ -64,10 +64,21 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
 /// prompt, since the human drives. The run is not appended again: its line is reopened, so the
 /// costs of the continued conversation stay on one line.
 pub async fn resume_item(state: &AppState, session: &str, workspace: &Workspace, place: &Place<'_>, record: &crate::runs::Record) -> Result<(), String> {
-    launch(state, session, workspace, Scope::Item(place), None, None, Some(record)).await
+    launch(state, session, workspace, Scope::Item(place), None, None, Some((record, headless(workspace, AgentKind::Claude)))).await
 }
 
-async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: Option<&str>, model_override: Option<&str>, resume: Option<&crate::runs::Record>) -> Result<(), String> {
+/// Moves the item's live session between the chat and the terminal (decision 108): the session
+/// ends and the same conversation continues under the same name in the other mode, `to_chat`
+/// or not. A marker line in the chat's output records where the mode changed. The caller holds
+/// `AppState::busy`, so neither the reaper nor the dispatcher sees the gap.
+pub async fn switch_item(state: &AppState, session: &str, workspace: &Workspace, place: &Place<'_>, record: &crate::runs::Record, to_chat: bool) -> Result<(), String> {
+    tmux::kill(state.tmux_socket.as_deref(), session).await;
+    chat::mark_switch(&chat::item_dir(place.workspace, place.dir), &record.session_id, to_chat);
+    launch(state, session, workspace, Scope::Item(place), None, None, Some((record, to_chat))).await
+}
+
+async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: Option<&str>, model_override: Option<&str>, resume: Option<(&crate::runs::Record, bool)>) -> Result<(), String> {
+    let (resume_chat, resume) = (resume.map(|(_, chat)| chat), resume.map(|(record, _)| record));
     let mut env = vec![format!("WORKITEM_WORKSPACE={}", workspace.dir.display())];
     let mut dirs: Vec<PathBuf> = vec![];
     let mut model = None;
@@ -109,7 +120,7 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
     let agent = Some(state.store.agent_for(workspace)).filter(|a| resume.is_none() || a.kind == AgentKind::Claude).unwrap_or(Agent { kind: AgentKind::Claude, command: None });
     let program = program(state, &agent)?;
     // Create and board-fix sessions stay in the terminal.
-    let chat_mode = matches!(scope, Scope::Item(_)) && headless(workspace, agent.kind);
+    let chat_mode = matches!(scope, Scope::Item(_)) && agent.kind == AgentKind::Claude && resume_chat.unwrap_or_else(|| headless(workspace, agent.kind));
     let (claude_settings, mcp): (OsString, _) = match &scope {
         Scope::Item(place) => (item_settings(state, chat_mode)?, Some(Mcp::new(state, workspace, place.dir, chat_mode))),
         Scope::Workspace => (create_settings(state).into(), None),

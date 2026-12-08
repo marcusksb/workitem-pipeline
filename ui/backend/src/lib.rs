@@ -131,6 +131,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/workitems/{workspace}/{dir}/fix", post(actions::fix))
         .route("/api/workitems/{workspace}/{dir}/session", post(actions::start_session))
         .route("/api/workitems/{workspace}/{dir}/resume", post(actions::resume_session))
+        .route("/api/workitems/{workspace}/{dir}/switch", post(actions::switch_session))
         .route("/api/workitems/{workspace}/{dir}/discuss", post(actions::discuss_brief))
         .route("/api/workitems/{workspace}/{dir}/action/{id}", post(actions::run_action))
         .route("/api/workitems/{workspace}/{dir}/remove", post(actions::remove))

@@ -64,6 +64,7 @@ export const api = {
   start: (item: Item) => request<Launched>("POST", `${itemUrl(item)}/start`),
   startSession: (item: Item) => request<Launched>("POST", `${itemUrl(item)}/session`),
   resumeSession: (item: Item, sessionId: string) => request<Launched>("POST", `${itemUrl(item)}/resume`, { session_id: sessionId }),
+  switchSession: (item: Item, to: "terminal" | "chat") => request<Launched>("POST", `${itemUrl(item)}/switch`, { to }),
   discussBrief: (item: Item) => request<Launched>("POST", `${itemUrl(item)}/discuss`),
   runAction: (item: Item, id: string) => request<Launched | void>("POST", `${itemUrl(item)}/action/${segment(id)}`),
   remove: (item: Item) => request<{ worktree_left: string | null }>("POST", `${itemUrl(item)}/remove`),

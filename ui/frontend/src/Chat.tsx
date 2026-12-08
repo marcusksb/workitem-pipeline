@@ -185,6 +185,15 @@ function TurnView({
     }
     return <ToolCard call={call} />;
   }
+  if (turn.kind === "switch") {
+    return (
+      <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="switch-divider">
+        <hr className="flex-1 border-border" />
+        {turn.to === "terminal" ? "Continued in the terminal" : "Back from the terminal"}
+        <hr className="flex-1 border-border" />
+      </div>
+    );
+  }
   const commands = bangCommands(turn.text);
   return (
     <div className="max-w-[95%]">
