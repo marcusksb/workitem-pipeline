@@ -8,6 +8,7 @@ import { ActivityToasts } from "./ActivityToasts";
 import { Login } from "./Login";
 import { PlanPanel } from "./PlanPanel";
 import { Plans } from "./Plans";
+import { PlanComposer } from "./PlanComposer";
 import { QuickSearch } from "./QuickSearch";
 import { Sidebar } from "./Sidebar";
 import { Terminal } from "./Terminal";
@@ -234,6 +235,8 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   };
   const [creatingItem, setCreatingItem] = useState(false);
   const [creatingPlan, setCreatingPlan] = useState(false);
+  /** The main area, where the plan composer floats. */
+  const [mainArea, setMainArea] = useState<HTMLElement | null>(null);
   /** What the palette can run, on the same conditions as the buttons it stands in for. */
   const actions: Action[] = [
     ...(workspace && activeBoard ? [{ label: "New workitem", run: () => setCreatingItem(true) }] : []),
@@ -264,12 +267,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
           showWorkspace={false}
           selected={selectedPlan}
           onSelect={(plan) => navigate({ plan: { workspace: plan.workspace, id: plan.id } })}
-          onStarted={(planWorkspace, id) => {
-            reload();
-            navigate({ plan: { workspace: planWorkspace, id } });
-          }}
-          creating={creatingPlan}
-          onCreating={setCreatingPlan}
+          onCreating={() => setCreatingPlan(true)}
         />
       </Sidebar>
       <div className="content flex min-w-0 flex-1 flex-col">
@@ -296,7 +294,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
         {workspace && pipelines && (pipelines[workspace] ?? []).length === 0 && (
           <p className="px-6 pt-4 text-[15px] text-muted-foreground">No boards in {workspace} yet. Add one for a repository with New board.</p>
         )}
-        <main className="relative flex min-h-0 flex-1">
+        <main ref={setMainArea} className="relative flex min-h-0 flex-1">
           <div className="min-w-0 flex-1 overflow-auto px-6 py-4 max-md:px-4">
             {activeItems && workspace ? (
               <ActiveItems items={shown} pipelines={pipelines} workspace={workspace} view={view} selected={selected && itemKey(selected)} onSelect={open} />
@@ -336,6 +334,18 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
             </Leaving>
           )}
           <ActivityToasts items={items} sessions={sessions} pipelines={pipelines} onOpen={open} openKey={openKey} />
+          {creatingPlan && inView.length > 0 && (
+            <PlanComposer
+              workspaces={inView}
+              container={mainArea}
+              onClose={() => setCreatingPlan(false)}
+              onStarted={(planWorkspace, id) => {
+                setCreatingPlan(false);
+                reload();
+                navigate({ plan: { workspace: planWorkspace, id } });
+              }}
+            />
+          )}
         </main>
       </div>
       {searching && <QuickSearch items={items ?? []} actions={actions} showWorkspace={(workspaces?.length ?? 0) > 1} onOpen={openFound} onClose={() => setSearching(false)} />}

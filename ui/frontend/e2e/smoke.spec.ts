@@ -363,17 +363,39 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   await expect(page.getByRole("dialog", { name: "Watchers of demo" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "New plan" }).click();
-  const plan = page.getByRole("dialog", { name: "New planning session" }).getByRole("textbox");
+  // The composer floats over the main area: one text box, no title or form fields, no picker with one workspace.
+  const composer = page.getByRole("dialog", { name: "New planning session" });
+  const plan = composer.getByRole("textbox", { name: "What do you want to plan?" });
   await expect(plan).toBeFocused();
+  // A click outside closes it.
+  const main = (await page.locator("main").boundingBox())!;
+  await page.mouse.click(main.x + main.width - 8, main.y + main.height - 8);
+  await expect(composer).toHaveCount(0);
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(plan).toBeFocused();
+  await expect(composer.getByRole("combobox", { name: "Workspace" })).toHaveCount(0);
+  await expect(composer).toContainText("cannot change code");
+  const send = composer.getByRole("button", { name: "Start planning session" });
+  await expect(send).toBeDisabled();
+  const card = (await composer.boundingBox())!;
+  expect(card.x + card.width / 2).toBeCloseTo(main.x + main.width / 2, 0);
+  // It grows with its text.
+  const oneLine = (await plan.boundingBox())!.height;
   await page.keyboard.type("Topic");
   await page.keyboard.press("Shift+Enter");
   await page.keyboard.type("details");
-  await expect(plan).toHaveValue("Topic\ndetails");
-  // Enter submits; the request is answered here so no agent session starts.
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("more");
+  await expect(plan).toHaveValue("Topic\ndetails\nmore");
+  expect((await plan.boundingBox())!.height).toBeGreaterThan(oneLine);
+  await expect(send).toBeEnabled();
+  // Enter submits; the request is answered here so no agent session starts, and the error shows in the card.
   await page.route("**/api/workspaces/demo/plans", (route) => route.fulfill({ status: 500, body: "stubbed" }));
   const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/workspaces/demo/plans"));
   await page.keyboard.press("Enter");
-  expect((await posted).postDataJSON()).toMatchObject({ input: "Topic\ndetails" });
+  expect((await posted).postDataJSON()).toMatchObject({ input: "Topic\ndetails\nmore" });
+  await expect(composer).toContainText("Internal Server Error");
+  await expect(plan).toHaveValue("Topic\ndetails\nmore");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
