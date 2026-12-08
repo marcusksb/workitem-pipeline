@@ -625,13 +625,23 @@ If the edit fails because the file changed, read it again and retry.",
 /// context, then `instructions`.
 pub fn handler_prompt(state: &AppState, place: &Place, stage: &Stage, instructions: &str) -> String {
     let session = format!("wi-{}", place.dir);
-    // Development writes code, so it does not get the read-only text.
-    let rules = if stage.develops() {
-        "The workitem is approved. If it is already in the development stage, resume it as is and do not\n\
+    // Development and a `writes_code` stage change code, so they do not get the read-only text.
+    // `Pipeline::parse` refuses `writes_code` on a board without a repo. An item without a worktree
+    // (`worktree_needed: false`) is worked on in the repo, where its session starts.
+    let rules = match place.repo {
+        _ if stage.develops() => "The workitem is approved. If it is already in the development stage, resume it as is and do not\n\
 ask whether to resume or restart.\n"
-    } else {
-        "Only change the workitem with the instructions' own steps, with workitem-move, and by editing its\n\
+            .to_string(),
+        Some(repo) if stage.writes_code => format!(
+            "Change code only in the item's worktree {} (in the repo {} if the item has none), as the instructions\n\
+say. Only change the workitem with the instructions' own steps, with workitem-move, and by editing its\n\
+agent_status line.\n",
+            git::worktree_path(place.workspace, repo, place.dir).display(),
+            repo.display()
+        ),
+        _ => "Only change the workitem with the instructions' own steps, with workitem-move, and by editing its\n\
 agent_status line. Do not change code.\n"
+            .to_string(),
     };
     let kill = if stage.develops() {
         String::new()
@@ -857,6 +867,21 @@ mod tests {
         let follow_up = prompt.find("## Follow-ups").expect("follow-up rule");
         assert!(rule < follow_up, "the follow-up rule must come after the rule it overrides: {prompt}");
         assert!(!protocol("wi-new-x").contains("## Follow-ups"), "a create session has no one item");
+    }
+
+    #[test]
+    fn a_writes_code_handler_may_change_code_but_is_no_development_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(crate::config::Store::open(dir.path().to_path_buf(), None).unwrap(), 0);
+        let place = place(Path::new("/w/main"), "dev");
+        let stage: Stage = serde_json::from_str(r#"{"name": "self_review", "handler": "review", "writes_code": true}"#).unwrap();
+        let prompt = handler_prompt(&state, &place, &stage, "steps");
+        assert!(!prompt.contains("Do not change code"), "{prompt}");
+        assert!(prompt.contains("Change code only in the item's worktree /w/main/.worktrees/proj-item-1 (in the repo /r/proj if the item has none),"), "{prompt}");
+        assert!(!prompt.contains("resume it as is"), "{prompt}");
+        assert!(prompt.contains("tmux kill-session"), "{prompt}");
+        let stage: Stage = serde_json::from_str(r#"{"name": "analyze", "handler": "review"}"#).unwrap();
+        assert!(handler_prompt(&state, &place, &stage, "steps").contains("Do not change code"));
     }
 
     #[test]

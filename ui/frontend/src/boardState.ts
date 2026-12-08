@@ -121,6 +121,16 @@ export function parseBoards(raw: string | null): Record<string, string> {
   }
 }
 
+/** The workspaces that last showed the Active Items page, from their stored JSON; anything but an array of strings reads as none. */
+export function parseWorkspaces(raw: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((name): name is string => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Board names of `workspaces`, by name. */
 export function boardNames(pipelines: Pipelines | undefined, workspaces: string[]): string[] {
   const names = new Set<string>();
@@ -182,6 +192,24 @@ export function boardColors(names: string[]): Record<string, string> {
 /** Number of blocked items on each board of `items`. */
 export function blockedByBoard(items: Item[], pipelines: Pipelines | undefined): Record<string, number> {
   return itemsByBoard(items.filter(isBlocked), pipelines);
+}
+
+/**
+ * The items that need a look, each in the first section it matches: blocked, then running (a live
+ * session), then open follow-ups. A section lists its items by board, then title.
+ */
+export function activeItemsSections(items: Item[], pipelines: Pipelines | undefined): { blocked: Item[]; running: Item[]; followUps: Item[] } {
+  const sections = { blocked: [] as Item[], running: [] as Item[], followUps: [] as Item[] };
+  for (const item of items) {
+    if (isBlocked(item)) sections.blocked.push(item);
+    else if (item.session) sections.running.push(item);
+    else if (item.follow_ups.length > 0) sections.followUps.push(item);
+  }
+  const boards = boardNames(pipelines, [...new Set(items.map((i) => i.workspace))]);
+  const byBoardThenTitle = (a: Item, b: Item) =>
+    boards.indexOf(shownBoard(a, pipelines)) - boards.indexOf(shownBoard(b, pipelines)) || a.title.localeCompare(b.title);
+  for (const list of Object.values(sections)) list.sort(byBoardThenTitle);
+  return sections;
 }
 
 /** Number of `items` on each board, counting each on the board it is shown on. */
