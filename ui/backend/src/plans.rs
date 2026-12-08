@@ -2,7 +2,8 @@
 //! workspace with no workitem and no worktree, in tmux session `wi-plan-<id>`. Its record
 //! `<workspace>/plans/<id>.md` is the source of truth (topic, summary, status, the agent's kind and
 //! session id, optional plan); tmux only tells whether it is live. The agent updates the record
-//! through `workitem-plan-note` and the hooks (Claude) or its glue.
+//! through `workitem-plan-note` and the hooks (Claude) or its glue. Files sent with the request are
+//! kept in `<workspace>/plans/<id>/attachments/` (decision 109).
 use std::{
     collections::HashSet,
     fs,
@@ -11,8 +12,9 @@ use std::{
 };
 
 use axum::{
-    extract::{Path as UrlPath, State},
-    http::StatusCode,
+    body::Bytes,
+    extract::{FromRequest, Multipart, Path as UrlPath, Request, State},
+    http::{header, StatusCode},
     Json,
 };
 use rand::Rng;
@@ -31,6 +33,10 @@ type Result<T> = std::result::Result<T, ApiError>;
 
 const PREFIX: &str = "wi-plan-";
 const TOPIC_MAX: usize = 160;
+/// The request size `create` accepts, attachments included.
+pub const BODY_LIMIT: usize = 25 * 1024 * 1024;
+/// Longest attachment name, in bytes.
+const NAME_MAX: usize = 200;
 
 #[derive(Serialize)]
 pub struct Plan {
@@ -64,6 +70,11 @@ fn valid_id(id: &str) -> bool {
 
 fn folder(workspace: &Path) -> PathBuf {
     workspace.join("plans")
+}
+
+/// The folder of plan `id`'s own files, next to its record.
+fn files_folder(workspace: &Path, id: &str) -> PathBuf {
+    folder(workspace).join(id)
 }
 
 /// The record of plan `id`, if it exists.
@@ -222,8 +233,41 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// The first prompt: the planning rules, then what the human typed.
-fn prompt(state: &AppState, workspace: &Workspace, session: &str, input: &str) -> String {
+/// An attachment's name made safe to write in its folder: the last path component, without control
+/// characters or leading dots (so never `.` or `..`), at most `NAME_MAX` bytes; `attachment` when
+/// nothing is left.
+fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = base.chars().filter(|c| !c.is_control()).collect();
+    let clean = clean.trim().trim_start_matches('.').trim();
+    let mut end = clean.len().min(NAME_MAX);
+    while !clean.is_char_boundary(end) {
+        end -= 1;
+    }
+    let clean = clean[..end].trim_end();
+    if clean.is_empty() { "attachment".into() } else { clean.to_string() }
+}
+
+/// `name`, or `name-2`, `name-3`, ... before its extension, whichever is not in `taken`.
+fn unique_name(name: &str, taken: &HashSet<String>) -> String {
+    let (stem, ext) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    (1..).map(|n| if n == 1 { name.to_string() } else { format!("{stem}-{n}{ext}") }).find(|c| !taken.contains(c)).unwrap()
+}
+
+/// The list appended to the request when files came with it.
+fn attached(paths: &[PathBuf]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    let list: String = paths.iter().map(|p| format!("- {}\n", p.display())).collect();
+    format!("\nAttached files:\n{list}")
+}
+
+/// The first prompt: the planning rules, then what the human typed and the files that came with it.
+fn prompt(state: &AppState, workspace: &Workspace, session: &str, input: &str, attachments: &[PathBuf]) -> String {
     let note = state.skills_dir.join("workitem-pipeline/bin/workitem-plan-note");
     format!(
         "This is a planning session in workspace {workspace}, started from the Workload web UI. A human wants to think something through \
@@ -238,23 +282,70 @@ Keep the record of this session current, always with exactly these commands:\n\
 - Only when the human asks for workitems: follow the instructions in {create} with --workspace {workspace} --board <board>, once per board \
 the work touches (one item per repo, linked with depends_on as that skill describes), then python3 {note} --workitem <dir> for each item.\n\
 The status (working, waiting) is kept by hooks; do not set it. The tmux session is {session}.\n\
-The request, as typed in the web UI:\n\n{input}\n",
+The request, as typed in the web UI:\n\n{input}\n{files}",
         workspace = workspace.dir.display(),
+        files = if attachments.is_empty() { String::new() } else { format!("{}Read them with your file tools.\n", attached(attachments)) },
         boards = launch::board_list(state, workspace),
         note = note.display(),
         create = state.skills_dir.join("workitem-create/SKILL.md").display(),
     )
 }
 
-pub async fn create(
-    State(state): State<Shared>,
-    UrlPath(workspace): UrlPath<String>,
-    Json(body): Json<NewPlan>,
-) -> Result<(StatusCode, Json<Started>)> {
+fn bad_request(message: impl Into<String>) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, message.into())
+}
+
+/// The request text and the files sent with it, as (name as sent, content).
+type Upload = (String, Vec<(String, Bytes)>);
+
+/// Reads `create`'s body: JSON `{ input }`, or `multipart/form-data` with an `input` field and any
+/// number of `files` parts.
+async fn upload(state: &Shared, request: Request) -> Result<Upload> {
+    let multipart = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("multipart/form-data"));
+    if !multipart {
+        let Json(body) = Json::<NewPlan>::from_request(request, state).await.map_err(|e| ApiError(e.status(), e.body_text()))?;
+        return Ok((body.input, vec![]));
+    }
+    let mut form = Multipart::from_request(request, state).await.map_err(|e| ApiError(e.status(), e.body_text()))?;
+    let field_error = |e: axum::extract::multipart::MultipartError| ApiError(e.status(), e.body_text());
+    let (mut input, mut files) = (None, vec![]);
+    while let Some(field) = form.next_field().await.map_err(field_error)? {
+        match field.name() {
+            Some("input") => input = Some(field.text().await.map_err(field_error)?),
+            Some("files") => {
+                let name = field.file_name().unwrap_or_default().to_string();
+                let data = field.bytes().await.map_err(field_error)?;
+                // A file input with nothing chosen sends an empty part without a name.
+                if !(name.is_empty() && data.is_empty()) {
+                    files.push((name, data));
+                }
+            }
+            other => return Err(bad_request(format!("unexpected form field '{}'", other.unwrap_or_default()))),
+        }
+    }
+    Ok((input.unwrap_or_default(), files))
+}
+
+/// Writes the files into `dir`, under safe and distinct names, and returns their paths.
+fn save_attachments(dir: &Path, files: &[(String, Bytes)]) -> std::io::Result<Vec<PathBuf>> {
+    let mut taken = HashSet::new();
+    let mut paths = vec![];
+    for (name, data) in files {
+        let name = unique_name(&safe_name(name), &taken);
+        let path = dir.join(&name);
+        fs::write(&path, data)?;
+        taken.insert(name);
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+pub async fn create(State(state): State<Shared>, UrlPath(workspace): UrlPath<String>, request: Request) -> Result<(StatusCode, Json<Started>)> {
     let workspace = workspace_of(&state, &workspace)?;
-    let input = body.input.trim();
+    let (input, files) = upload(&state, request).await?;
+    let input = input.trim();
     if input.is_empty() {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "describe what you want to plan".into()));
+        return Err(bad_request("describe what you want to plan"));
     }
     let id = hex(&rand::rng().random::<[u8; 3]>());
     let session = session_name(&id);
@@ -263,22 +354,44 @@ pub async fn create(
     let agent_session = if launch::presets_session(agent.kind) { uuid() } else { String::new() };
     let folder = folder(&workspace.dir);
     let path = folder.join(format!("{id}.md"));
+    let own = files_folder(&workspace.dir, &id);
+    let _busy = state.busy.lock().await;
+    if path.exists() || own.exists() {
+        return Err(conflict(format!("plan {id} already exists, try again")));
+    }
+    // Removes what this request wrote, when it fails.
+    let undo = || {
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir_all(&own);
+    };
+    fs::create_dir_all(&folder).map_err(internal)?;
+    let attachments = if files.is_empty() {
+        vec![]
+    } else {
+        let dir = own.join("attachments");
+        match fs::create_dir_all(&dir).and_then(|()| save_attachments(&dir, &files)) {
+            Ok(paths) => paths,
+            Err(e) => {
+                undo();
+                return Err(internal(e));
+            }
+        }
+    };
     let text = format!(
-        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n---\n\n## Prompt\n\n{input}\n",
+        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n---\n\n## Prompt\n\n{input}\n{files}",
         topic = topic(input),
         kind = agent.kind.name(),
         created = now(),
+        files = attached(&attachments),
     );
-    let prompt = prompt(&state, &workspace, &session, input);
-    let _busy = state.busy.lock().await;
-    if path.exists() {
-        return Err(conflict(format!("plan {id} already exists, try again")));
+    let prompt = prompt(&state, &workspace, &session, input, &attachments);
+    if let Err(e) = fs::write(&path, text) {
+        undo();
+        return Err(internal(e));
     }
-    fs::create_dir_all(&folder).map_err(internal)?;
-    fs::write(&path, text).map_err(internal)?;
     let preset = (!agent_session.is_empty()).then_some(agent_session.as_str());
     if let Err(e) = launch::spawn_plan(&state, &session, &workspace, &path, &agent, Conversation::New(preset), Some(&prompt)).await {
-        let _ = fs::remove_file(&path);
+        undo();
         return Err(conflict(e));
     }
     Ok((StatusCode::ACCEPTED, Json(Started { id, session })))
@@ -315,7 +428,7 @@ pub async fn resume(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
     Ok((StatusCode::ACCEPTED, Json(Started { id, session })))
 }
 
-/// Kills the plan's session, if any, and deletes its record.
+/// Kills the plan's session, if any, and deletes its record and its files.
 pub async fn delete(State(state): State<Shared>, UrlPath((workspace, id)): UrlPath<(String, String)>) -> Result<StatusCode> {
     let workspace = workspace_of(&state, &workspace)?;
     let path = record(&workspace, &id).ok_or(ApiError::not_found("plan"))?;
@@ -326,6 +439,10 @@ pub async fn delete(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
         tmux::kill(state.tmux_socket.as_deref(), &session).await;
     }
     fs::remove_file(&path).map_err(internal)?;
+    let own = files_folder(&workspace.dir, &id);
+    if own.exists() {
+        fs::remove_dir_all(&own).map_err(internal)?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -361,6 +478,27 @@ mod tests {
         assert_eq!(section(text, "Prompt").as_deref(), Some("x\ny"));
         assert_eq!(section(text, "Plan").as_deref(), Some("1. z"));
         assert_eq!(section(text, "Other"), None);
+    }
+
+    #[test]
+    fn attachment_names_stay_in_their_folder() {
+        assert_eq!(safe_name("notes.md"), "notes.md");
+        assert_eq!(safe_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_name("C:\\Users\\x\\shot.png"), "shot.png");
+        assert_eq!(safe_name(".."), "attachment");
+        assert_eq!(safe_name("dir/.."), "attachment");
+        assert_eq!(safe_name(".env"), "env");
+        assert_eq!(safe_name("a\nb\0c.txt"), "abc.txt");
+        assert_eq!(safe_name(""), "attachment");
+        assert!(safe_name(&"ä".repeat(300)).len() <= NAME_MAX);
+    }
+
+    #[test]
+    fn clashing_names_get_a_number() {
+        let taken: HashSet<String> = ["a.txt", "a-2.txt", "README"].map(String::from).into();
+        assert_eq!(unique_name("a.txt", &taken), "a-3.txt");
+        assert_eq!(unique_name("README", &taken), "README-2");
+        assert_eq!(unique_name("b.txt", &taken), "b.txt");
     }
 
     #[test]
