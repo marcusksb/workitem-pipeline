@@ -380,8 +380,10 @@ pub async fn switch_session(
     UrlPath((workspace, dir)): UrlPath<(String, String)>,
     Json(Switch { to }): Json<Switch>,
 ) -> Result<(StatusCode, Json<Launched>)> {
-    let (workspace, path, item) = find(&state, &workspace, &dir)?;
+    let (workspace, path, _) = find(&state, &workspace, &dir)?;
     let _busy = state.busy.lock().await;
+    // The file may have changed (its board too) while the lock was held elsewhere.
+    let (item, _) = workitem::read(&workspace, &dir).ok_or(ApiError::not_found("workitem"))?;
     let socket = state.tmux_socket.as_deref();
     let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
     let session = format!("wi-{dir}");
@@ -405,7 +407,9 @@ pub async fn switch_session(
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
     // A chat resume runs no turn until the human writes, so no `Stop` hook would end a `working`
     // (decision 105); this also drops a permission block of the headless session being killed.
-    set_status(&path, if to_chat { crate::chat::WAITING_FOR_INPUT } else { "working" }).map_err(internal)?;
+    // An open `ask_parent` question stays visible to the parent's watcher.
+    let status = if to_chat { crate::chat::WAITING_FOR_INPUT } else { "working" };
+    workitem::set_field_if(&path, "agent_status", status, |s| !s.starts_with(crate::questions::ASKING)).map_err(internal)?;
     if let Err(e) = launch::switch_item(&state, &session, &workspace, &place, &record, to_chat).await {
         let message = format!("cannot switch {dir}: {e}");
         let _ = set_status(&path, &format!("blocked: {}", message.lines().next().unwrap_or_default()));

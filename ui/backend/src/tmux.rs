@@ -115,6 +115,26 @@ pub async fn dead_sessions(socket: Option<&str>) -> HashSet<String> {
         .collect()
 }
 
+/// The PID of the session's pane process. tmux makes it a process group leader, so it is also
+/// the group of everything the pane runs.
+pub async fn pane_pid(socket: Option<&str>, name: &str) -> Option<String> {
+    let output = command(socket).args(["display-message", "-p", "-t", &format!("={name}:"), "#{pane_pid}"]).output().await.ok()?;
+    let pid = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && pid.parse::<u32>().is_ok()).then_some(pid)
+}
+
+/// Waits until no process of process group `group` is left, or `limit` has passed.
+pub async fn wait_exited(group: &str, limit: std::time::Duration) {
+    let until = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < until {
+        let alive = Command::new("pgrep").args(["-g", group]).output().await.is_ok_and(|o| o.status.success());
+        if !alive {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 pub async fn kill(socket: Option<&str>, name: &str) {
     let _ = command(socket).args(["kill-session", "-t", &format!("={name}")]).output().await;
 }

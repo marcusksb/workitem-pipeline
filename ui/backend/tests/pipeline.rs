@@ -3379,4 +3379,10 @@ async fn a_session_moves_between_chat_and_terminal_as_one_run() {
     let out = fs::read_to_string(chat_out(&w.ws.join(dir).join("chat"))).unwrap();
     assert!(out.contains(r#"{"type":"workload_switch","to":"chat"}"#) && out.trim_end().ends_with(r#"{"type":"session_start"}"#), "{out}");
     assert_eq!(fs::read_to_string(w.ws.join(dir).join("runs.jsonl")).unwrap().lines().count(), 1);
+
+    // A session whose agent has ended offers no switch: the switch would refuse it.
+    post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"quit"}"#).await;
+    eventually("the pane is dead", || pane_dead(&w, &session)).await;
+    let items = state(&w, "items").await;
+    assert!(!items.contains(r#""switch_to":""#), "{items}");
 }

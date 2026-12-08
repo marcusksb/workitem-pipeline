@@ -8,9 +8,9 @@ import { IconBot, IconHistory, IconMessage, IconPlay, IconStop, IconTerminalSqua
 import { ActionBar } from "./parts";
 import { Button } from "@/components/ui/button";
 
-/** A turn runs while the item is `working`; moving the session then cuts it off. The terminal may be mid-work too. */
+/** A turn runs while the item is `working` or waits on a permission request; moving the session then cuts it off. The terminal may be mid-work too. */
 const switchConfirm = (item: Item) =>
-  item.agent_status === "working" ? `The agent is working. Moving "${item.title}" to the ${item.switch_to} cuts off what it is doing. Continue?` : undefined;
+  item.agent_status === "working" || item.agent_status.startsWith("blocked: permission: ") ? `The agent is working. Moving "${item.title}" to the ${item.switch_to} cuts off what it is doing. Continue?` : undefined;
 
 /** Agent controls shown above the terminal; the backend enforces the same rules. */
 export function AgentActions({ item, onDone }: { item: Item; onDone: () => void }) {

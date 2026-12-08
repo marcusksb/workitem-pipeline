@@ -383,7 +383,7 @@ async fn worktrees_of(repos: impl IntoIterator<Item = std::path::PathBuf>) -> Wo
     repos.into_iter().zip(lists).collect()
 }
 
-/// See `Item::switch_to`. The switch itself checks the run and its transcript.
+/// See `Item::switch_to`; `session` is live. The switch itself checks the run and its transcript.
 fn switch_to(workspace: &Workspace, session: Option<&tmux::Session>, chat: bool) -> Option<&'static str> {
     let session = session?;
     if chat {
@@ -403,7 +403,7 @@ async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Ses
                     let board = boards.entry(item.board.clone()).or_insert_with(|| state.pipeline(workspace, &item.board).pipeline);
                     let found = tmux::session_for(sessions, workspace, &item.dir);
                     let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty() && !dead.contains(&s.name)));
-                    let switch = switch_to(workspace, found, chat);
+                    let switch = switch_to(workspace, found.filter(|s| !dead.contains(&s.name)), chat);
                     let roles = roles_of(board.as_ref(), &item);
                     let repo = board.as_ref().and_then(|b| b.repo.clone());
                     (item, session, chat, switch, roles, repo)

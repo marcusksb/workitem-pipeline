@@ -70,9 +70,15 @@ pub async fn resume_item(state: &AppState, session: &str, workspace: &Workspace,
 /// Moves the item's live session between the chat and the terminal (decision 108): the session
 /// ends and the same conversation continues under the same name in the other mode, `to_chat`
 /// or not. A marker line in the chat's output records where the mode changed. The caller holds
-/// `AppState::busy`, so neither the reaper nor the dispatcher sees the gap.
+/// `AppState::busy`, so neither the reaper nor the dispatcher sees the gap. The new process starts
+/// only once the old one has exited, so the two never write the transcript at the same time.
 pub async fn switch_item(state: &AppState, session: &str, workspace: &Workspace, place: &Place<'_>, record: &crate::runs::Record, to_chat: bool) -> Result<(), String> {
-    tmux::kill(state.tmux_socket.as_deref(), session).await;
+    let socket = state.tmux_socket.as_deref();
+    let group = tmux::pane_pid(socket, session).await;
+    tmux::kill(socket, session).await;
+    if let Some(group) = group {
+        tmux::wait_exited(&group, std::time::Duration::from_secs(10)).await;
+    }
     chat::mark_switch(&chat::item_dir(place.workspace, place.dir), &record.session_id, to_chat);
     launch(state, session, workspace, Scope::Item(place), None, None, Some((record, to_chat))).await
 }
