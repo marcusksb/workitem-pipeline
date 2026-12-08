@@ -16,16 +16,18 @@ type Props = {
   workspaces: string[];
   /** Where the composer floats (the main area); the whole page without one. */
   container?: HTMLElement | null;
+  /** The text typed so far; App keeps it, so closing by accident and reopening continues it. */
+  draft: string;
+  onDraft: (draft: string) => void;
   onClose: () => void;
   onStarted: (workspace: string, id: string) => void;
 };
 
-/** Starts a planning session (decisions 36, 105): a floating card over the main area with one text area
- * that grows with its content. Open while mounted; Escape or a click outside closes it, and the
- * draft stays while it is open (a failed start keeps it). */
-export function PlanComposer({ workspaces, container, onClose, onStarted }: Props) {
+/** Starts a planning session (decisions 36, 105): a card floating at the bottom of the main area with
+ * one text area that grows upward with its content. Open while mounted; Escape or a click outside
+ * closes it, and the draft lives in App until a session starts. */
+export function PlanComposer({ workspaces, container, draft: input, onDraft: setInput, onClose, onStarted }: Props) {
   const [picked, setPicked] = useState<string>();
-  const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const text = useRef<HTMLTextAreaElement>(null);
@@ -63,7 +65,7 @@ export function PlanComposer({ workspaces, container, onClose, onStarted }: Prop
         overlayClassName={cn(container && "absolute", "bg-black/15 backdrop-blur-none")}
         className={cn(
           container && "absolute",
-          "plan-composer max-w-[640px] gap-0 rounded-2xl p-0 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)] data-[state=open]:zoom-in-[0.98]",
+          "plan-composer top-auto bottom-6 max-w-[640px] translate-y-0 gap-0 rounded-2xl p-0 data-[state=open]:slide-in-from-bottom-2 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)]",
         )}
       >
         <DialogPrimitive.Title className="sr-only">New planning session</DialogPrimitive.Title>
@@ -77,6 +79,7 @@ export function PlanComposer({ workspaces, container, onClose, onStarted }: Prop
             aria-label="What do you want to plan?"
             rows={1}
             autoFocus
+            onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
             className="w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground"
           />
           {/* Attachments (a row of files and a paperclip button left of the picker) go here later. */}

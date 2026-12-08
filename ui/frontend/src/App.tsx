@@ -237,6 +237,8 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [creatingPlan, setCreatingPlan] = useState(false);
   /** The main area, where the plan composer floats. */
   const [mainArea, setMainArea] = useState<HTMLElement | null>(null);
+  /** What was typed in the plan composer; kept while it is closed, cleared once a session starts. */
+  const [planDraft, setPlanDraft] = useState("");
   /** What the palette can run, on the same conditions as the buttons it stands in for. */
   const actions: Action[] = [
     ...(workspace && activeBoard ? [{ label: "New workitem", run: () => setCreatingItem(true) }] : []),
@@ -338,9 +340,12 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
             <PlanComposer
               workspaces={inView}
               container={mainArea}
+              draft={planDraft}
+              onDraft={setPlanDraft}
               onClose={() => setCreatingPlan(false)}
               onStarted={(planWorkspace, id) => {
                 setCreatingPlan(false);
+                setPlanDraft("");
                 reload();
                 navigate({ plan: { workspace: planWorkspace, id } });
               }}

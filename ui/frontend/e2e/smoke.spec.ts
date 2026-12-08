@@ -377,9 +377,11 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   await expect(composer).toContainText("cannot change code");
   const send = composer.getByRole("button", { name: "Start planning session" });
   await expect(send).toBeDisabled();
+  // It floats at the bottom of the main area, centered across it.
+  await expect.poll(async () => { const box = (await composer.boundingBox())!; return main.y + main.height - (box.y + box.height); }).toBeCloseTo(24, 0);
   const card = (await composer.boundingBox())!;
   expect(card.x + card.width / 2).toBeCloseTo(main.x + main.width / 2, 0);
-  // It grows with its text.
+  // It grows upward with its text: the bottom edge stays.
   const oneLine = (await plan.boundingBox())!.height;
   await page.keyboard.type("Topic");
   await page.keyboard.press("Shift+Enter");
@@ -388,6 +390,9 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   await page.keyboard.type("more");
   await expect(plan).toHaveValue("Topic\ndetails\nmore");
   expect((await plan.boundingBox())!.height).toBeGreaterThan(oneLine);
+  const grown = (await composer.boundingBox())!;
+  expect(grown.y + grown.height).toBeCloseTo(card.y + card.height, 0);
+  expect(grown.y).toBeLessThan(card.y);
   await expect(send).toBeEnabled();
   // Enter submits; the request is answered here so no agent session starts, and the error shows in the card.
   await page.route("**/api/workspaces/demo/plans", (route) => route.fulfill({ status: 500, body: "stubbed" }));
@@ -396,6 +401,16 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   expect((await posted).postDataJSON()).toMatchObject({ input: "Topic\ndetails\nmore" });
   await expect(composer).toContainText("Internal Server Error");
   await expect(plan).toHaveValue("Topic\ndetails\nmore");
+  // Closing keeps the draft: reopening continues it, with the cursor at the end.
+  await page.mouse.click(main.x + 8, main.y + 8);
+  await expect(composer).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(plan).toBeFocused();
+  await expect(plan).toHaveValue("Topic\ndetails\nmore");
+  await page.keyboard.type("!");
+  await expect(plan).toHaveValue("Topic\ndetails\nmore!");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
