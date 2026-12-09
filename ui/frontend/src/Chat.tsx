@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
 import { applyLine, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn } from "./chatEvents";
-import { IconStop } from "./icons";
+import { IconArrowUp, IconStop } from "./icons";
 import { ErrorText, prose } from "./parts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -111,8 +111,7 @@ export function Chat({ target }: { target: ChatTarget }) {
         )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <Composer running={state.running} onSend={send} onStop={() => void stop()} />
-      {state.model && <div className="-mt-1 px-1 text-xs text-muted-foreground">Model: {state.model}</div>}
+      <Composer running={state.running} model={state.model} onSend={send} onStop={() => void stop()} />
     </div>
   );
 }
@@ -283,7 +282,7 @@ function QuestionCard({ questions, busy, onAnswer, onSkip }: { questions: Return
 }
 
 /** The input: Enter sends, Shift+Enter makes a newline, and it grows with its text. */
-function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
+function Composer({ running, model, onSend, onStop }: { running: boolean; model?: string; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
   const [text, setText] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -300,17 +299,19 @@ function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text
     // A message that was not sent comes back, unless the human already typed another.
     void onSend(sent).then((ok) => ok || setText((current) => current || sent));
   };
+  const round = "grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40";
+  // Styled like the plan composer: a floating card, the text on top, a row with the model and a round button below.
   return (
-    <div className="flex items-end gap-2 rounded-lg border border-border bg-card p-2 shadow-sm focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
+    <div className="flex flex-col gap-1 rounded-2xl border border-border bg-card p-3 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)]">
       <textarea
         ref={area}
         // Opening the Agent tab mounts the chat, so the human can type right away, as in the terminal.
         autoFocus
-        rows={2}
+        rows={1}
         value={text}
         aria-label="Message"
         placeholder="Message the agent (Enter sends, Shift+Enter for a new line)"
-        className="min-h-14 flex-1 resize-none bg-transparent px-1 py-1 text-[15px] outline-none"
+        className="min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground"
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (inputKey(event.nativeEvent) !== "send") return;
@@ -318,16 +319,18 @@ function Composer({ running, onSend, onStop }: { running: boolean; onSend: (text
           submit();
         }}
       />
-      {running ? (
-        <Button variant="danger" size="lg" onClick={onStop}>
-          <IconStop />
-          Stop
-        </Button>
-      ) : (
-        <Button variant="primary" size="lg" disabled={!text.trim()} onClick={submit}>
-          Send
-        </Button>
-      )}
+      <div className="flex items-center gap-2">
+        <p className="flex-1 truncate px-1.5 text-[13px] leading-snug text-muted-foreground">{model && `Model: ${model}`}</p>
+        {running ? (
+          <button type="button" aria-label="Stop" title="Stop" onClick={onStop} className={cn(round, "bg-destructive text-destructive-foreground")}>
+            <IconStop />
+          </button>
+        ) : (
+          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!text.trim()} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
+            <IconArrowUp />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
