@@ -111,8 +111,10 @@ export function applyLine(state: ChatState, line: string): ChatState {
   }
   // What a subagent says stays inside its tool call.
   if (event.parent_tool_use_id) return state;
-  // Text Claude Code adds as a user message (a loaded skill's instructions) is not the human's.
-  if (event.type === "user" && event.isSynthetic) return state;
+  // Text Claude Code adds as a user message is not the human's: a loaded skill's instructions,
+  // the command a `/loop` wake-up runs, a background task's notification. A wake-up or a
+  // notification starts a turn, so it still counts as running.
+  if (event.type === "user" && (event.isSynthetic || event.wakeup_source || event.origin)) return { ...state, running: true };
   if (event.type === "system" && event.subtype === "init" && typeof event.model === "string") return { ...state, model: event.model };
   // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
   if (event.type === "result") return { ...state, running: false };

@@ -56,20 +56,29 @@ describe("applyLine", () => {
     expect(fold(user([{ type: "text", text: "a" }, { type: "text", text: "b" }])).turns).toEqual([{ kind: "user", text: "a\nb" }]);
   });
 
-  it("ignores thinking, subagent lines, synthetic user messages, unknown events, empty text and broken lines", () => {
+  it("ignores thinking, subagent lines, unknown events, empty text and broken lines", () => {
     const state = fold(
       "not json",
       "[1]",
       "null",
       { type: "system", subtype: "init" },
       { ...assistant({ type: "text", text: "inner" }), parent_tool_use_id: "t9" },
-      { ...user([{ type: "text", text: "Base directory for this skill: ..." }]), isSynthetic: true },
       assistant({ type: "thinking", thinking: "hmm" }, { type: "text", text: "  " }),
       user("   "),
       toolResult("missing", "x"),
       { type: "stream_event" },
     );
     expect(state).toEqual(emptyChat);
+  });
+
+  it("hides what Claude Code adds as a user message, but a turn it starts runs", () => {
+    const state = fold(
+      { ...user("<command-message>monitor-pr</command-message>"), wakeup_source: "loop_wakeup" },
+      { ...user("<task-notification>...</task-notification>"), origin: { kind: "task-notification" } },
+      { ...user([{ type: "text", text: "Base directory for this skill: ..." }]), isSynthetic: true },
+    );
+    expect(state.turns).toEqual([]);
+    expect(state.running).toBe(true);
   });
 
   it("shows a sent message at once and drops it when Claude echoes it, whatever echo comes first", () => {
