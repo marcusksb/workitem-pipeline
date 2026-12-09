@@ -96,7 +96,7 @@ export function Chat({ target }: { target: ChatTarget }) {
     <div className="chat flex min-h-0 flex-1 flex-col gap-2 rounded-lg bg-sidebar p-3" data-testid="chat">
       <div
         ref={list}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1"
+        className="-mr-3 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-3"
         onScroll={(event) => {
           const el = event.currentTarget;
           stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
