@@ -377,11 +377,11 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   await expect(composer).toContainText("cannot change code");
   const send = composer.getByRole("button", { name: "Start planning session" });
   await expect(send).toBeDisabled();
-  // It floats at the bottom of the main area, centered across it.
-  await expect.poll(async () => { const box = (await composer.boundingBox())!; return main.y + main.height - (box.y + box.height); }).toBeCloseTo(24, 0);
+  // It floats centered over the main area.
+  await expect.poll(async () => { const box = (await composer.boundingBox())!; return box.y + box.height / 2; }).toBeCloseTo(main.y + main.height / 2, 0);
   const card = (await composer.boundingBox())!;
   expect(card.x + card.width / 2).toBeCloseTo(main.x + main.width / 2, 0);
-  // It grows upward with its text: the bottom edge stays.
+  // It grows with its text, both ways, and stays centered.
   const oneLine = (await plan.boundingBox())!.height;
   await page.keyboard.type("Topic");
   await page.keyboard.press("Shift+Enter");
@@ -391,8 +391,8 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   await expect(plan).toHaveValue("Topic\ndetails\nmore");
   expect((await plan.boundingBox())!.height).toBeGreaterThan(oneLine);
   const grown = (await composer.boundingBox())!;
-  expect(grown.y + grown.height).toBeCloseTo(card.y + card.height, 0);
-  expect(grown.y).toBeLessThan(card.y);
+  expect(grown.height).toBeGreaterThan(card.height);
+  expect(grown.y + grown.height / 2).toBeCloseTo(main.y + main.height / 2, 0);
   await expect(send).toBeEnabled();
   // Enter submits; the request is answered here so no agent session starts, and the error shows in the card.
   // While it is in flight the composer does not close, so a reopened one cannot start the plan twice.

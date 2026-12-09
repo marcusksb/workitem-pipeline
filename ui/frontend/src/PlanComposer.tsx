@@ -23,8 +23,8 @@ type Props = {
   onStarted: (workspace: string, id: string) => void;
 };
 
-/** Starts a planning session (decisions 36, 105): a card floating at the bottom of the main area with
- * one text area that grows upward with its content. Open while mounted; Escape or a click outside
+/** Starts a planning session (decisions 36, 105): a card floating centered over the main area with
+ * one text area that grows with its content. Open while mounted; Escape or a click outside
  * closes it, except while a start is in flight, and the draft lives in App until a session starts. */
 export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, onStarted }: Props) {
   const [picked, setPicked] = useState<string>();
@@ -76,7 +76,7 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
         overlayClassName={cn(container && "absolute", "bg-black/15 backdrop-blur-none")}
         className={cn(
           container && "absolute max-h-[calc(100%-3rem)]",
-          "plan-composer top-auto bottom-6 max-w-[640px] translate-y-0 gap-0 rounded-2xl p-0 data-[state=open]:slide-in-from-bottom-2 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)]",
+          "plan-composer max-w-[640px] gap-0 rounded-2xl p-0 data-[state=open]:zoom-in-[0.98] shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)]",
         )}
       >
         <DialogPrimitive.Title className="sr-only">New planning session</DialogPrimitive.Title>
