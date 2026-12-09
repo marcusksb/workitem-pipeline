@@ -2902,6 +2902,8 @@ async fn item_sessions_get_the_questions_server_with_the_token_in_a_private_file
     let server = &config["mcpServers"]["workitem"];
     assert_eq!(server["url"], format!("http://127.0.0.1:{}/api/mcp/app/T-77-item", w.state.port));
     assert_eq!(server["headers"]["Authorization"], format!("Bearer {}", w.token));
+    // A permission or question call waits for the human, past Claude's default 60s.
+    assert_eq!(server["timeout"], 7 * 24 * 3600 * 1000);
 }
 
 /// The chat output file of the only conversation in `folder`.

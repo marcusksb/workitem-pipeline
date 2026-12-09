@@ -312,10 +312,13 @@ impl Mcp {
         Mcp { url: format!("http://127.0.0.1:{}/api/mcp/{}/plans/{id}", state.port, workspace.name), name: format!("{}--plan-{id}", workspace.name) }
     }
 
-    /// Claude's `--mcp-config` file, which the pi and omp glue read too.
+    /// Claude's `--mcp-config` file, which the pi and omp glue read too. `timeout` (ms) lifts
+    /// Claude's tool call limit, 60s headless, which cut off a `permission` call while the human
+    /// had not answered yet (decision 111); 7 days stays below the 2^31 ms timer limit.
     fn claude_config(&self, state: &AppState) -> Result<PathBuf, String> {
         let config = json!({ "mcpServers": { crate::questions::SERVER: {
             "type": "http", "url": self.url, "headers": { "Authorization": format!("Bearer {}", state.store.token()) },
+            "timeout": 7 * 24 * 3600 * 1000,
         } } });
         write_mcp_file(state, &format!("{}.json", self.name), &config.to_string())
     }
