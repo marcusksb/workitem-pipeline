@@ -80,7 +80,7 @@ export const api = {
 /** URL of one file in a workitem folder; `path` is relative and `/`-separated. */
 export const fileUrl = (item: Item, path: string) => `${itemUrl(item)}/files/${path.split("/").map(segment).join("/")}`;
 
-/** The session a chat belongs to: an item's or a planning session's (decision 105). */
+/** The session a chat belongs to: an item's or a planning session's (decision 106). */
 export type ChatTarget = { workspace: string; item: string } | { workspace: string; plan: string };
 
 /** The chat of a session path as `TerminalPage` gets it (`terminal/<workspace>/<dir>` or `session/<workspace>/wi-plan-<id>`), if it can be one. */

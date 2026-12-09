@@ -14,7 +14,7 @@ const drafts = new Map<string, string>();
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The conversation of a headless Claude session (decision 105): its history, then what Claude appends. The stream is
+/** The conversation of a headless Claude session (decision 106): its history, then what Claude appends. The stream is
  *  read again from its start after a disconnect. Unmounting only disconnects; the session keeps running. */
 export function Chat({ target }: { target: ChatTarget }) {
   const [state, setState] = useState<ChatState>(emptyChat);
@@ -218,7 +218,7 @@ function ToolCard({ call }: { call: ToolCall }) {
   );
 }
 
-/** A pending permission request (decision 106): Allow or Deny, or the options of an `AskUserQuestion`. */
+/** A pending permission request (decision 107): Allow or Deny, or the options of an `AskUserQuestion`. */
 function RequestCard({ request, target, onError }: { request: PermissionRequest; target: ChatTarget; onError: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
   const answer = async (behavior: "allow" | "deny", answers?: Record<string, string>) => {

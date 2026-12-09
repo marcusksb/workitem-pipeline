@@ -67,7 +67,7 @@ export type Item = {
   depends_on: string[];
   created: string;
   session: boolean;
-  /** The running session is a chat session (decision 105), not a terminal. */
+  /** The running session is a chat session (decision 106), not a terminal. */
   chat: boolean;
   /** What the board allows in the item's current stage. */
   gate: Gate | null;
@@ -112,7 +112,7 @@ export type Workspace = {
   issue_tracker: string;
   github_account?: string;
   bkt_context?: string;
-  /** What its item and planning sessions show: the agent's terminal or a chat (decision 105). */
+  /** What its item and planning sessions show: the agent's terminal or a chat (decision 106). */
   session_ui: SessionUi;
   watch?: WorkspaceWatch[];
   error?: string;
@@ -152,7 +152,7 @@ export type Plan = {
   created: number;
   has_plan: boolean;
   live: boolean;
-  /** The running session is a chat session (decision 105), not a terminal. */
+  /** The running session is a chat session (decision 106), not a terminal. */
   chat: boolean;
 };
 

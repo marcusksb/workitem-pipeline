@@ -1,6 +1,6 @@
 import { BANG_START } from "./bangCommand";
 
-/** The chat of a headless Claude session (decision 105): the lines of its output file, as the chat
+/** The chat of a headless Claude session (decision 106): the lines of its output file, as the chat
  *  WebSocket serves them, folded into what the chat shows. Lines that are not understood are ignored. */
 
 export type ToolResult = { text: string; isError: boolean };
@@ -8,7 +8,7 @@ export type ToolCall = { id: string; name: string; input: Record<string, unknown
 
 export type Turn = { kind: "user"; text: string } | { kind: "assistant"; text: string } | { kind: "tool"; call: ToolCall };
 
-/** A permission request that waits for the human (decision 106), as the `permission` frame carries it. */
+/** A permission request that waits for the human (decision 107), as the `permission` frame carries it. */
 export type PermissionRequest = { id: string; tool_name: string; input: Record<string, unknown>; tool_use_id: string; asked_at: string };
 
 export type ChatState = {
@@ -165,7 +165,7 @@ export function bangCommands(text: string): string[] {
   return commands;
 }
 
-/** The message that makes Claude run `command` through its Bash tool: a headless session has no `!` mode (decision 107). */
+/** The message that makes Claude run `command` through its Bash tool: a headless session has no `!` mode (decision 108). */
 export const runRequest = (command: string) => `Run this command with the Bash tool and show me the output:\n\n${command}`;
 
 /** What the input does with a key: Enter sends, Shift+Enter (and an IME composition) leaves it to the textarea.

@@ -36,11 +36,18 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  container,
+  overlayClassName,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content> & { showCloseButton?: boolean }) {
+}: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  showCloseButton?: boolean;
+  /** Where the dialog is portaled to; the body without one. */
+  container?: HTMLElement | null;
+  overlayClassName?: string;
+}) {
   return (
-    <DialogPortal>
-      <DialogOverlay />
+    <DialogPortal container={container ?? undefined}>
+      <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
