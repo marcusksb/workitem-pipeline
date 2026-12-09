@@ -56,13 +56,14 @@ describe("applyLine", () => {
     expect(fold(user([{ type: "text", text: "a" }, { type: "text", text: "b" }])).turns).toEqual([{ kind: "user", text: "a\nb" }]);
   });
 
-  it("ignores thinking, subagent lines, unknown events, empty text and broken lines", () => {
+  it("ignores thinking, subagent lines, synthetic user messages, unknown events, empty text and broken lines", () => {
     const state = fold(
       "not json",
       "[1]",
       "null",
       { type: "system", subtype: "init" },
       { ...assistant({ type: "text", text: "inner" }), parent_tool_use_id: "t9" },
+      { ...user([{ type: "text", text: "Base directory for this skill: ..." }]), isSynthetic: true },
       assistant({ type: "thinking", thinking: "hmm" }, { type: "text", text: "  " }),
       user("   "),
       toolResult("missing", "x"),
