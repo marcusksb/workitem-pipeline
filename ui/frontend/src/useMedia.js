@@ -1,9 +1,0 @@
-import { useSyncExternalStore } from "react";
-/** Whether the media query matches, re-rendering when that changes. */
-export function useMedia(query) {
-    return useSyncExternalStore((onChange) => {
-        const list = matchMedia(query);
-        list.addEventListener("change", onChange);
-        return () => list.removeEventListener("change", onChange);
-    }, () => matchMedia(query).matches);
-}
