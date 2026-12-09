@@ -395,10 +395,18 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   expect(grown.y).toBeLessThan(card.y);
   await expect(send).toBeEnabled();
   // Enter submits; the request is answered here so no agent session starts, and the error shows in the card.
-  await page.route("**/api/workspaces/demo/plans", (route) => route.fulfill({ status: 500, body: "stubbed" }));
+  // While it is in flight the composer does not close, so a reopened one cannot start the plan twice.
+  let answer = () => {};
+  await page.route("**/api/workspaces/demo/plans", (route) => {
+    answer = () => void route.fulfill({ status: 500, body: "stubbed" });
+  });
   const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/workspaces/demo/plans"));
   await page.keyboard.press("Enter");
   expect((await posted).postDataJSON()).toMatchObject({ input: "Topic\ndetails\nmore" });
+  await expect(send).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(composer).toBeVisible();
+  answer();
   await expect(composer).toContainText("Internal Server Error");
   await expect(plan).toHaveValue("Topic\ndetails\nmore");
   // Closing keeps the draft: reopening continues it, with the cursor at the end.
@@ -411,6 +419,12 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   await expect(plan).toHaveValue("Topic\ndetails\nmore");
   await page.keyboard.type("!");
   await expect(plan).toHaveValue("Topic\ndetails\nmore!");
+  // Only opening moves the cursor: leaving the text box and coming back keeps where it was.
+  await plan.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 2));
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(plan).toBeFocused();
+  expect(await plan.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(2);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });

@@ -5,7 +5,7 @@ describe("composerHeight", () => {
   it("grows with the content", () => {
     expect(composerHeight(120, 1000)).toEqual({ height: 120, scrolls: false });
   });
-  it("stops at 40% of the viewport and scrolls from there", () => {
+  it("stops at 40% of the main area and scrolls from there", () => {
     expect(composerHeight(400, 1000)).toEqual({ height: 400, scrolls: false });
     expect(composerHeight(900, 1000)).toEqual({ height: 400, scrolls: true });
   });

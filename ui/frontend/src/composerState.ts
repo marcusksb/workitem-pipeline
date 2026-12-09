@@ -1,12 +1,12 @@
 /** Pure logic of the floating plan composer (`PlanComposer.tsx`). */
 
-/** The share of the viewport height the composer's text area grows to before it scrolls. */
+/** The share of the main area's height the composer's text area grows to before it scrolls. */
 export const MAX_SHARE = 0.4;
 
-/** How tall the text area is for content `scrollHeight` px tall in a viewport `viewport` px tall,
- * and whether it scrolls: it grows with its content up to `MAX_SHARE` of the viewport. */
-export function composerHeight(scrollHeight: number, viewport: number, min = 0): { height: number; scrolls: boolean } {
-  const max = Math.max(min, Math.floor(viewport * MAX_SHARE));
+/** How tall the text area is for content `scrollHeight` px tall in an area `space` px tall (the main
+ * area it floats in), and whether it scrolls: it grows with its content up to `MAX_SHARE` of that area. */
+export function composerHeight(scrollHeight: number, space: number, min = 0): { height: number; scrolls: boolean } {
+  const max = Math.max(min, Math.floor(space * MAX_SHARE));
   return { height: Math.max(min, Math.min(scrollHeight, max)), scrolls: scrollHeight > max };
 }
 
