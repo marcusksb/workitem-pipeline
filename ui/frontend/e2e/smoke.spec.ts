@@ -328,6 +328,16 @@ test("the top bar switches Board and List and opens New workitem on the board on
   await page.getByRole("button", { name: "New workitem" }).click();
   const dialog = page.getByRole("dialog", { name: "New workitem in demo" });
   await expect(dialog.getByRole("combobox")).toHaveValue("research");
+  const task = dialog.getByRole("textbox", { name: "Task" });
+  await expect(task).toBeFocused();
+  const create = dialog.getByRole("button", { name: "Create workitem" });
+  await expect(create).toBeDisabled();
+  await task.fill("a draft");
+  await expect(create).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "New workitem" }).click();
+  await expect(dialog.getByRole("textbox", { name: "Task" })).toHaveValue("a draft");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });

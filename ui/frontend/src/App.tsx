@@ -286,6 +286,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
           creating={creatingItem}
           onCreating={setCreatingItem}
           onCreated={reload}
+          container={mainArea}
           boardItems={shown.filter((item) => item.board === activeBoard).length}
           onBoardChanged={reload}
           onBoardDeleted={() => {

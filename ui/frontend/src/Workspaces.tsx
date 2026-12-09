@@ -1,11 +1,13 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "./api";
-import { Dialog, DialogForm, Field, submitOnEnter } from "./Dialog";
+import { Dialog, DialogForm, Field } from "./Dialog";
+import { ComposerCard, ComposerSelect, ComposerSend, ComposerText } from "./Composer";
+import { canSend } from "./composerState";
 import { boardLabel } from "./boardState";
 import { ErrorText, Muted } from "./parts";
 import { AGENT_KINDS, Agent, AgentKind, AgentSettings, Pipelines, SessionUi, Workspace } from "./types";
 import { Button } from "@/components/ui/button";
-import { Input, NativeSelect, Textarea } from "@/components/ui/input";
+import { Input, NativeSelect } from "@/components/ui/input";
 
 /** The dialogs of a workspace: the sidebar and the top bar open them. */
 
@@ -271,56 +273,60 @@ type NewWorkitemProps = {
   /** The task text; it lives with the opener so a closed dialog keeps it. */
   input: string;
   onInput: (input: string) => void;
+  /** The main area, where the dialog floats. */
+  container?: HTMLElement | null;
   onClose: () => void;
   onCreated: () => void;
 };
 
-export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input, onInput, onClose, onCreated }: NewWorkitemProps) {
-  const [board, setBoard] = useState(onScreen);
+export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input, onInput, container, onClose, onCreated }: NewWorkitemProps) {
+  const [picked, setBoard] = useState(onScreen);
   const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
   const boards = (pipelines?.[workspace.name] ?? []).map((b) => b.name);
+  // A workspace switch (the palette works with the card open) leaves a pick of the old workspace's boards.
+  const board = boards.includes(picked) ? picked : onScreen;
   const create = async (event: FormEvent) => {
     event.preventDefault();
+    if (!canSend(input, busy)) return;
+    setBusy(true);
+    setError(undefined);
     try {
       await api.create(workspace.name, input, board);
       onCreated();
     } catch (e) {
       setError(message(e));
+      setBusy(false);
     }
   };
   return (
-    <Dialog title={`New workitem in ${workspace.name}`} onClose={onClose}>
-      <DialogForm onSubmit={create}>
-        <Field label="Task">
-          <Textarea
-            value={input}
-            onChange={(e) => onInput(e.target.value)}
-            onKeyDown={submitOnEnter}
-            placeholder={`${workspace.issue_tracker === "github" ? "GitHub issue" : "Jira key"}, Sentry URL or task description`}
-            rows={4}
-            required
-            autoFocus
-          />
-        </Field>
-        {boards.length > 1 && (
-          <Field label="Board">
-            <NativeSelect value={board} onChange={(e) => setBoard(e.target.value)}>
+    <ComposerCard title={`New workitem in ${workspace.name}`} container={container} busy={busy} onClose={onClose}>
+      <form onSubmit={create} className="flex flex-col gap-1 p-3">
+        <ComposerText
+          value={input}
+          onChange={onInput}
+          label="Task"
+          placeholder={`${workspace.issue_tracker === "github" ? "GitHub issue" : "Jira key"}, Sentry URL or task description`}
+          container={container}
+          readOnly={busy}
+        />
+        <div className="flex items-center gap-2">
+          <p className="flex-1 px-1.5 text-[13px] leading-snug text-muted-foreground">
+            Enter creates, Shift+Enter adds a line. A task that needs changes in the repos of several boards becomes one linked item per board.
+          </p>
+          {boards.length > 1 && (
+            <ComposerSelect label="Board" value={board} onChange={(e) => setBoard(e.target.value)}>
               {boards.map((name) => (
                 <option key={name} value={name}>
                   {boardLabel(pipelines, workspace.name, name)}
                 </option>
               ))}
-            </NativeSelect>
-          </Field>
-        )}
-        <Muted>
-          Enter creates, Shift+Enter adds a line. A task that needs changes in the repos of several boards becomes one linked item per board.
-        </Muted>
-        <Button type="submit" variant="primary">
-          Create
-        </Button>
-        {error && <ErrorText>{error}</ErrorText>}
-      </DialogForm>
-    </Dialog>
+            </ComposerSelect>
+          )}
+          <ComposerSend label="Create workitem" disabled={!canSend(input, busy)} />
+        </div>
+        {error && <ErrorText className="px-1.5 pb-1">{error}</ErrorText>}
+      </form>
+    </ComposerCard>
   );
 }
