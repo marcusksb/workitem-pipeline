@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLine, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary } from "./chatEvents";
+import { applyLine, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
 
 const fold = (...lines: unknown[]): ChatState => lines.reduce<ChatState>((state, line) => applyLine(state, typeof line === "string" ? line : JSON.stringify(line)), emptyChat);
 const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
@@ -69,6 +69,20 @@ describe("applyLine", () => {
       { type: "stream_event" },
     );
     expect(state).toEqual(emptyChat);
+  });
+
+  it("shows a sent message at once and drops it when Claude echoes it, whatever echo comes first", () => {
+    const apply = (state: ChatState, ...lines: unknown[]) => lines.reduce<ChatState>((next, line) => applyLine(next, JSON.stringify(line)), state);
+    const sent = withSent(withSent(emptyChat, "one"), "two");
+    expect(sent.sent).toEqual(["one", "two"]);
+    // A replayed history ending in a result does not hide that the agent has messages to answer.
+    const replayed = apply(sent, user("start"), { type: "result" });
+    expect(replayed.running).toBe(false);
+    expect(isBusy(replayed)).toBe(true);
+    const echoed = apply(replayed, user("other"), user("two"));
+    expect(echoed.sent).toEqual(["one"]);
+    expect(echoed.turns.map((turn) => turn.kind === "user" && turn.text)).toEqual(["start", "other", "two"]);
+    expect(isBusy(apply(sent, { type: "session_start" }))).toBe(false);
   });
 
   it("keeps the pending permission requests of the last frame", () => {

@@ -3,7 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
-import { applyLine, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn } from "./chatEvents";
+import { applyLine, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
 import { IconArrowUp, IconStop } from "./icons";
 import { ErrorText, prose } from "./parts";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ export function Chat({ target }: { target: ChatTarget }) {
   const list = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const key = JSON.stringify(target);
+  const running = isBusy(state);
 
   useEffect(() => {
     let socket: WebSocket | undefined;
@@ -73,6 +74,7 @@ export function Chat({ target }: { target: ChatTarget }) {
       setError(undefined);
       try {
         await chatApi.message(target, text);
+        setState((state) => withSent(state, text));
         return true;
       } catch (e) {
         setError(message(e));
@@ -101,20 +103,37 @@ export function Chat({ target }: { target: ChatTarget }) {
         }}
       >
         {state.turns.map((turn, index) => (
-          <TurnView key={index} turn={turn} first={index === 0} running={state.running} onRun={(command) => void send(runRequest(command))} />
+          <TurnView key={index} turn={turn} first={index === 0} running={running} onRun={(command) => void send(runRequest(command))} />
+        ))}
+        {state.sent.map((text, index) => (
+          <UserBubble key={index} text={text} pending />
         ))}
         {state.requests.map((request) => (
           <RequestCard key={request.id} request={request} target={target} onError={setError} />
         ))}
-        {state.turns.length === 0 && state.requests.length === 0 ? (
+        {state.turns.length === 0 && state.requests.length === 0 && state.sent.length === 0 ? (
           // Claude echoes the first message only once it has started up, which takes a few seconds.
           <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Starting the session…</div>
         ) : (
-          state.running && state.requests.length === 0 && <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Working…</div>
+          running && state.requests.length === 0 && <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Working…</div>
         )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <Composer draftKey={key} running={state.running} model={state.model} onSend={send} onStop={() => void stop()} />
+      <Composer draftKey={key} running={running} model={state.model} onSend={send} onStop={() => void stop()} />
+    </div>
+  );
+}
+
+/** A message of the human; a pending one is sent but not yet echoed by Claude. */
+function UserBubble({ text, pending }: { text: string; pending?: boolean }) {
+  return (
+    <div className="flex justify-end">
+      <div
+        title={pending ? "Sent; waiting for the agent to pick it up" : undefined}
+        className={cn("max-w-[85%] rounded-lg bg-primary px-3 py-2 text-[15px] whitespace-pre-wrap text-primary-foreground [overflow-wrap:anywhere]", pending && "opacity-60")}
+      >
+        {text}
+      </div>
     </div>
   );
 }
@@ -132,13 +151,7 @@ function TurnView({ turn, first, running, onRun }: { turn: Turn; first: boolean;
       </details>
     );
   }
-  if (turn.kind === "user") {
-    return (
-      <div className="flex justify-end">
-        <div className="max-w-[85%] rounded-lg bg-primary px-3 py-2 text-[15px] whitespace-pre-wrap text-primary-foreground [overflow-wrap:anywhere]">{turn.text}</div>
-      </div>
-    );
-  }
+  if (turn.kind === "user") return <UserBubble text={turn.text} />;
   if (turn.kind === "tool") return <ToolCard call={turn.call} />;
   const commands = bangCommands(turn.text);
   return (

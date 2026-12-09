@@ -18,11 +18,22 @@ export type ChatState = {
   requests: PermissionRequest[];
   /** Where each tool call is in `turns`, by `tool_use_id`. */
   tools: Record<string, number>;
+  /** Messages the human sent that Claude has not echoed yet: Claude echoes a message only with its first output, seconds later. */
+  sent: string[];
   /** The model of the session: from its `system` init line, then from each reply (it follows a `/model` switch). */
   model?: string;
 };
 
-export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {} };
+export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {}, sent: [] };
+
+/** A message the input sent, shown at once. */
+export function withSent(state: ChatState, text: string): ChatState {
+  return { ...state, sent: [...state.sent, text] };
+}
+
+/** The agent is busy: a turn runs, or a sent message waits for it. Not folded into `running`: a `result` replayed
+ *  after a reconnect would clear that while the message still waits. */
+export const isBusy = (state: ChatState) => state.running || state.sent.length > 0;
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -50,9 +61,16 @@ function withResult(state: ChatState, id: string, result: ToolResult): ChatState
   return { ...state, turns };
 }
 
+/** A user message of the output: a turn, and no longer pending if it is the echo of one the human sent. */
+function withUser(state: ChatState, text: string): ChatState {
+  const at = state.sent.indexOf(text);
+  const sent = at < 0 ? state.sent : state.sent.filter((_, i) => i !== at);
+  return { ...withTurn(state, { kind: "user", text }), running: true, sent };
+}
+
 function userMessage(state: ChatState, message: Json): ChatState {
   const content = message.content;
-  if (typeof content === "string") return content.trim() ? { ...withTurn(state, { kind: "user", text: content }), running: true } : state;
+  if (typeof content === "string") return content.trim() ? withUser(state, content) : state;
   let next = state;
   let text = "";
   for (const block of blocks(content)) {
@@ -62,7 +80,7 @@ function userMessage(state: ChatState, message: Json): ChatState {
       text += (text ? "\n" : "") + block.text;
     }
   }
-  return text.trim() ? { ...withTurn(next, { kind: "user", text }), running: true } : next;
+  return text.trim() ? withUser(next, text) : next;
 }
 
 function assistantMessage(state: ChatState, message: Json): ChatState {
@@ -95,7 +113,9 @@ export function applyLine(state: ChatState, line: string): ChatState {
   if (event.parent_tool_use_id) return state;
   if (event.type === "system" && event.subtype === "init" && typeof event.model === "string") return { ...state, model: event.model };
   // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
-  if (event.type === "result" || event.type === "session_start") return { ...state, running: false };
+  if (event.type === "result") return { ...state, running: false };
+  // A (re)started session begins with an empty input, so a message it had not read is gone.
+  if (event.type === "session_start") return { ...state, running: false, sent: [] };
   if (!isObject(event.message)) return state;
   if (event.type === "user") return userMessage(state, event.message);
   if (event.type === "assistant") {
