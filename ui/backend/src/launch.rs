@@ -590,8 +590,11 @@ const LAUNCH: &str = r#"t=$1; f=$2; shift 2; if [ -n "$t" ]; then GH_TOKEN=$(cat
 /// starts at the last ten) and writes into a FIFO, since a plain pipe cannot tell the script which
 /// process to stop: `tail` only notices a closed pipe on its next write, so it would keep the
 /// pane alive after the agent exited, and nothing would reap the session. The script kills it
-/// when the agent returns (or the pane is hung up) and exits with the agent's status.
-const LAUNCH_CHAT: &str = r#"t=$1; in=$2; out=$3; shift 3; if [ -n "$t" ]; then GH_TOKEN=$(cat -- "$t") || exit 1; rm -f -- "$t"; export GH_TOKEN; fi; d=$(mktemp -d) || exit 1; trap 'kill $tp 2>/dev/null; rm -rf "$d"' EXIT HUP TERM; mkfifo "$d/p" || exit 1; tail -n +1 -f "$in" > "$d/p" & tp=$!; "$@" < "$d/p" >> "$out"; exit $?"#;
+/// when the agent returns and exits with the agent's status. Nothing else reads the pane's
+/// terminal, so a killed session (closed terminal) would leave `tail` and the agent running, and
+/// a resume would start a second agent on the same input that answers every message too. A
+/// `cat` of the terminal ends when it closes and then hangs up the whole process group.
+const LAUNCH_CHAT: &str = r#"t=$1; in=$2; out=$3; shift 3; if [ -n "$t" ]; then GH_TOKEN=$(cat -- "$t") || exit 1; rm -f -- "$t"; export GH_TOKEN; fi; d=$(mktemp -d) || exit 1; trap 'kill $tp $hp 2>/dev/null; rm -rf "$d"' EXIT HUP TERM; mkfifo "$d/p" || exit 1; { cat > /dev/null; kill -HUP 0; } < /dev/tty & hp=$!; tail -n +1 -f "$in" > "$d/p" & tp=$!; "$@" < "$d/p" >> "$out"; exit $?"#;
 
 static PROMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
