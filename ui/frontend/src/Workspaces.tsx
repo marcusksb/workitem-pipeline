@@ -268,19 +268,23 @@ type NewWorkitemProps = {
 export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input, onInput, container, onClose, onCreated }: NewWorkitemProps) {
   const [board, setBoard] = useState(onScreen);
   const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
   const boards = (pipelines?.[workspace.name] ?? []).map((b) => b.name);
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canSend(input, false)) return;
+    if (!canSend(input, busy)) return;
+    setBusy(true);
+    setError(undefined);
     try {
       await api.create(workspace.name, input, board);
       onCreated();
     } catch (e) {
       setError(message(e));
+      setBusy(false);
     }
   };
   return (
-    <ComposerCard title={`New workitem in ${workspace.name}`} container={container} busy={false} onClose={onClose}>
+    <ComposerCard title={`New workitem in ${workspace.name}`} container={container} busy={busy} onClose={onClose}>
       <form onSubmit={create} className="flex flex-col gap-1 p-3">
         <ComposerText
           value={input}
@@ -302,7 +306,7 @@ export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input
               ))}
             </ComposerSelect>
           )}
-          <ComposerSend label="Create workitem" disabled={!canSend(input, false)} />
+          <ComposerSend label="Create workitem" disabled={!canSend(input, busy)} />
         </div>
         {error && <ErrorText className="px-1.5 pb-1">{error}</ErrorText>}
       </form>

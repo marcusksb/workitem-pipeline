@@ -112,7 +112,7 @@ export function ComposerSend({ label, disabled }: { label: string; disabled: boo
     <button
       type="submit"
       aria-label={label}
-      title="Start (Enter)"
+      title={`${label} (Enter)`}
       disabled={disabled}
       className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40"
     >
