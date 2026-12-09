@@ -1,4 +1,4 @@
-//! Chat sessions (decision 105): item and planning sessions of a workspace with `session_ui =
+//! Chat sessions (decision 106): item and planning sessions of a workspace with `session_ui =
 //! "chat"` run headless Claude (`-p`, stream-json) in the usual tmux session. Its conversation is
 //! two files per conversation id in the session's chat folder: `<id>.in.jsonl`, which a `tail -f`
 //! feeds to Claude's stdin (see `launch::LAUNCH_CHAT`), and `<id>.out.jsonl`, which Claude's stdout

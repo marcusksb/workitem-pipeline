@@ -193,7 +193,7 @@ pub struct AgentChange {
     agent: Option<Agent>,
 }
 
-/// Sets the workspace's agent (decisions 39, 52, 56), issue tracker (62), session UI (105) and GitHub account (67),
+/// Sets the workspace's agent (decisions 39, 52, 56), issue tracker (62), session UI (106) and GitHub account (67),
 /// each only when given; an empty one (a `null` agent) clears it. Everything is checked before
 /// anything is written: a new GitHub account must be one gh is logged in to, and a new tracker
 /// must suit every board's `issue_project` and `issue_state`.

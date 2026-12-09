@@ -17,7 +17,7 @@ pub struct Session {
     /// The session id of the Claude item run it holds: its `@workitem_run` option, else empty.
     pub run: String,
     /// The conversation id of the chat session it holds: its `@workitem_chat` option, else empty
-    /// (decision 105).
+    /// (decision 106).
     pub chat: String,
 }
 
@@ -30,7 +30,7 @@ const WAITING_OPTION: &str = "@workitem_waiting";
 /// Session option `launch::spawn` sets to the session id of a Claude item run.
 pub const RUN_OPTION: &str = "@workitem_run";
 
-/// Session option `launch::start` sets to the conversation id of a chat session (decision 105).
+/// Session option `launch::start` sets to the conversation id of a chat session (decision 106).
 pub const CHAT_OPTION: &str = "@workitem_chat";
 
 pub fn command(socket: Option<&str>) -> Command {

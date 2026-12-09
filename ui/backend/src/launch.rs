@@ -441,7 +441,7 @@ pub fn headless(workspace: &Workspace, kind: AgentKind) -> bool {
 }
 
 /// The flags that make Claude headless with a stream-json conversation on stdin and stdout
-/// (decision 105). `--verbose` is required with `-p` and stream-json output; user messages are
+/// (decision 106). `--verbose` is required with `-p` and stream-json output; user messages are
 /// echoed so the output file holds the whole conversation.
 const CHAT_FLAGS: [&str; 7] = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages"];
 
