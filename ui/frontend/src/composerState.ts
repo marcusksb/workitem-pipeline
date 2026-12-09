@@ -1,4 +1,4 @@
-/** Pure logic of the floating plan composer (`PlanComposer.tsx`). */
+/** Pure logic of the floating composer (`Composer.tsx`), used by the plan composer and the New workitem dialog. */
 
 /** The share of the main area's height the composer's text area grows to before it scrolls. */
 export const MAX_SHARE = 0.4;
@@ -10,7 +10,7 @@ export function composerHeight(scrollHeight: number, space: number, min = 0): { 
   return { height: Math.max(min, Math.min(scrollHeight, max)), scrolls: scrollHeight > max };
 }
 
-/** A plan starts from text that is not only whitespace, once at a time. */
+/** A composer sends text that is not only whitespace, once at a time. */
 export const canSend = (input: string, busy: boolean) => !busy && input.trim().length > 0;
 
 /** The workspace a plan goes to: the one picked while it is still in view, else the first. */
