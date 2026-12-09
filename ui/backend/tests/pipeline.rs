@@ -2605,6 +2605,95 @@ async fn a_plan_runs_in_the_workspace_ends_with_its_session_resumes_and_is_delet
     assert_eq!(state(&w, "plans").await, "[]");
 }
 
+/// Posts a `multipart/form-data` body: `fields` as text parts, `files` as `files` parts with their
+/// file names.
+async fn post_form(w: &World, uri: &str, fields: &[(&str, &str)], files: &[(&str, &[u8])]) -> (StatusCode, String) {
+    let boundary = "----workload-test-boundary";
+    let mut body = Vec::new();
+    for (name, value) in fields {
+        body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+    }
+    for (file_name, data) in files {
+        body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{file_name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+        body.extend(*data);
+        body.extend(b"\r\n");
+    }
+    body.extend(format!("--{boundary}--\r\n").as_bytes());
+    let request = Request::post(uri)
+        .header(header::HOST, format!("127.0.0.1:{}", w.state.port))
+        .header(header::COOKIE, format!("wi_session={}", w.token))
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body))
+        .unwrap();
+    let response = router(w.state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    (status, String::from_utf8_lossy(&response.into_body().collect().await.unwrap().to_bytes()).into_owned())
+}
+
+#[tokio::test]
+async fn a_plan_keeps_its_attachments_until_it_is_deleted() {
+    let w = world();
+    let (status, body) = post_form(&w, "/api/workspaces/app/plans", &[], &[("a.txt", b"x")]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a request is still needed: {body}");
+    let (status, _) = post_form(&w, "/api/workspaces/app/plans", &[("input", "x"), ("other", "y")], &[]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "unknown fields are refused");
+    assert!(!w.ws.join("plans").exists() || fs::read_dir(w.ws.join("plans")).unwrap().next().is_none(), "a refused request leaves nothing");
+
+    // Larger than axum's default limit of 2 MB.
+    let big = vec![b'z'; 3 * 1024 * 1024];
+    let files: [(&str, &[u8]); 5] = [("notes.md", b"# Notes\n"), ("../../escape.txt", b"no"), ("notes.md", b"again"), ("..", b"dots"), ("big.bin", &big)];
+    let (status, body) = post_form(&w, "/api/workspaces/app/plans", &[("input", "Look at these")], &files).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let started: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let id = started["id"].as_str().unwrap().to_string();
+
+    let dir = w.ws.join("plans").join(&id).join("attachments");
+    let mut names: Vec<String> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["attachment", "big.bin", "escape.txt", "notes-2.md", "notes.md"]);
+    assert_eq!(fs::read(dir.join("notes.md")).unwrap(), b"# Notes\n");
+    assert_eq!(fs::read(dir.join("notes-2.md")).unwrap(), b"again");
+    assert_eq!(fs::read(dir.join("big.bin")).unwrap().len(), big.len());
+    assert!(!w.ws.join("escape.txt").exists() && !w.ws.join("plans").join("escape.txt").exists());
+
+    let list: String = ["notes.md", "escape.txt", "notes-2.md", "attachment", "big.bin"].iter().map(|n| format!("- {}\n", dir.join(n).display())).collect();
+    let record = w.ws.join("plans").join(format!("{id}.md"));
+    let text = fs::read_to_string(&record).unwrap();
+    assert!(text.ends_with(&format!("## Prompt\n\nLook at these\n\nAttached files:\n{list}")), "{text}");
+    assert!(text.contains("topic: Look at these\n"));
+    eventually("the agent got the prompt", || stub_logs(&w).iter().any(|t| t.contains("planning session"))).await;
+    let log = stub_logs(&w).into_iter().find(|t| t.contains("planning session")).unwrap();
+    assert!(log.contains(&format!("Look at these\n\nAttached files:\n{list}Read them with your file tools.\n")), "{log}");
+    let detail = get(&w, &format!("/api/plans/app/{id}")).await;
+    let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
+    assert!(detail["prompt"].as_str().unwrap().contains("Attached files:"), "{detail}");
+
+    let request = Request::delete(format!("/api/plans/app/{id}"))
+        .header(header::HOST, format!("127.0.0.1:{}", w.state.port))
+        .header(header::COOKIE, format!("wi_session={}", w.token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(router(w.state.clone()).oneshot(request).await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert!(!record.exists());
+    assert!(!w.ws.join("plans").join(&id).exists(), "the attachments go with the record");
+}
+
+#[tokio::test]
+async fn a_plan_that_cannot_start_leaves_no_record_or_attachments() {
+    let w = world();
+    let agent = w.dir.path().join("gone-agent");
+    fs::write(&agent, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    let kind: workitem_ui::config::Agent = serde_json::from_value(serde_json::json!({ "kind": "claude", "command": agent.display().to_string() })).unwrap();
+    w.state.store.set_agent("app", Some(kind)).unwrap();
+    fs::remove_file(&agent).unwrap();
+
+    let (status, body) = post_form(&w, "/api/workspaces/app/plans", &[("input", "plan it")], &[("a.txt", b"x")]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let left: Vec<_> = fs::read_dir(w.ws.join("plans")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 #[tokio::test]
 async fn a_prompt_over_the_tmux_command_limit_reaches_the_agent_unchanged() {
     let w = world();
