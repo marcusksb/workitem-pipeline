@@ -848,7 +848,7 @@ test("a create session is a toast: spinner, amber while waiting, then a link to 
 
 test("a chat session shows the conversation, takes messages, answers permissions and stops", async ({ page }) => {
   const dir = join(ws, "T-10-chat");
-  const chat = join(dir, "chat");
+  const chat = join(dir, ".chat");
   mkdirSync(chat, { recursive: true });
   writeFileSync(join(dir, "workitem.md"), "---\ntitle: Chat item\ntype: feature\nstage: in_development\nboard: default\napproved: true\nagent_status: working\nissue: T-10\n---\n\n# Chat\n");
   const line = (event: unknown) => JSON.stringify(event);

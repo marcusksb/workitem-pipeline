@@ -30,9 +30,9 @@ type Result<T> = std::result::Result<T, ApiError>;
 /// What the turn-end hook sets an item to between turns: idle until the human writes.
 pub const WAITING_FOR_INPUT: &str = "blocked: waiting for input";
 
-/// The folder of an item's chat files.
+/// The folder of an item's chat files; a dot folder, so the Files tab leaves it out.
 pub fn item_dir(workspace: &Path, dir: &str) -> PathBuf {
-    workspace.join(dir).join("chat")
+    workspace.join(dir).join(".chat")
 }
 
 /// The folder of a planning session's chat files, next to its record.
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn prepare_empties_the_input_and_keeps_the_output() {
         let dir = tempfile::tempdir().unwrap();
-        let chat = Chat { dir: dir.path().join("chat"), id: "abc-1".into() };
+        let chat = Chat { dir: dir.path().join(".chat"), id: "abc-1".into() };
         chat.prepare(Some("first")).unwrap();
         assert_eq!(fs::read_to_string(chat.input()).unwrap(), format!("{}\n", user_line("first")));
         let start = "{\"type\":\"session_start\"}\n";

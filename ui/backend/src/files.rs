@@ -26,7 +26,8 @@ pub struct Entry {
     pub size: u64,
 }
 
-/// Regular files under `root`, sorted by path; symlinks are skipped.
+/// Regular files under `root`, sorted by path; symlinks and dot entries (the chat files,
+/// `.DS_Store`) are skipped.
 pub fn list(root: &Path) -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -34,6 +35,9 @@ pub fn list(root: &Path) -> Vec<Entry> {
         let Ok(read) = fs::read_dir(&dir) else { continue };
         for entry in read.filter_map(Result::ok) {
             let Ok(kind) = entry.file_type() else { continue };
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             let path = entry.path();
             if kind.is_dir() {
                 pending.push(path);
@@ -138,12 +142,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_nested_files_and_skips_symlinks() {
+    fn lists_nested_files_and_skips_symlinks_and_dot_entries() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::create_dir_all(root.join("notes/deep")).unwrap();
         fs::write(root.join("workitem.md"), "abc").unwrap();
         fs::write(root.join("notes/deep/x.txt"), "").unwrap();
+        fs::create_dir_all(root.join(".chat")).unwrap();
+        fs::write(root.join(".chat/a.out.jsonl"), "{}").unwrap();
+        fs::write(root.join(".DS_Store"), "").unwrap();
         std::os::unix::fs::symlink("/etc", root.join("etc")).unwrap();
         std::os::unix::fs::symlink("/etc/hosts", root.join("hosts")).unwrap();
         assert_eq!(

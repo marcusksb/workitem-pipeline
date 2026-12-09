@@ -2960,7 +2960,7 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
 
     let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"prompt":"x"}"#).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    let out = || chat_out(&w.ws.join(dir).join("chat"));
+    let out = || chat_out(&w.ws.join(dir).join(".chat"));
     eventually("the prompt came back on stdout", || !lines(&out()).is_empty()).await;
     assert!(fs::read_to_string(out()).unwrap().starts_with("{\"type\":\"session_start\"}\n"), "the start is marked");
     let first = &lines(&out())[0];
