@@ -3078,6 +3078,39 @@ async fn a_chat_planning_session_has_its_own_files_and_a_resume_replays_nothing(
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "one conversation, two files");
 }
 
+/// Whether a process whose arguments contain `text` runs.
+fn process_with(text: &str) -> bool {
+    std::process::Command::new("pgrep").args(["-f", text]).output().is_ok_and(|o| o.status.success())
+}
+
+#[tokio::test]
+async fn a_killed_chat_session_leaves_no_agent_behind_to_answer_twice() {
+    let w = world();
+    chat_workspace(&w).await;
+    let (status, body) = post(&w, "/api/workspaces/app/plans", r#"{"input":"plan the thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    let folder = w.ws.join("plans").join(format!("{id}.chat"));
+    eventually("the prompt came back", || !lines(&chat_out(&folder)).is_empty()).await;
+    let input = chat_out(&folder).to_string_lossy().replace(".out.jsonl", ".in.jsonl");
+    assert!(process_with(&input), "tail follows the input");
+
+    // Nothing in a chat pane reads its terminal, so the hangup alone does not end tail or the agent.
+    w.tmux.run(&["kill-session", "-t", &format!("=wi-plan-{id}")]);
+    eventually("tail and the agent are gone", || !process_with(&input)).await;
+    settle(&w).await;
+
+    // Else the resumed session's message reaches both agents, and both answer.
+    let (status, body) = post(&w, &format!("/api/plans/app/{id}/resume"), "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the resumed session runs", || w.tmux.has(&format!("wi-plan-{id}"))).await;
+    let before = lines(&chat_out(&folder)).len();
+    assert_eq!(post(&w, &format!("/api/plans/app/{id}/chat/message"), r#"{"text":"again"}"#).await.0, StatusCode::NO_CONTENT);
+    eventually("the message came back", || lines(&chat_out(&folder)).len() > before).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(lines(&chat_out(&folder)).len(), before + 1, "one agent answered");
+}
+
 #[tokio::test]
 async fn a_terminal_workspace_gets_no_chat_flags_and_no_chat_session() {
     let w = world();
