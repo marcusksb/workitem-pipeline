@@ -1,11 +1,7 @@
-import { FormEvent, useState } from "react";
-import { api } from "./api";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { NativeSelect, Textarea } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { Dialog, DialogForm, Field, submitOnEnter } from "./Dialog";
 import { IconChevronDown, IconPlus } from "./icons";
-import { ErrorText, Muted } from "./parts";
 import { navExtra, navHeading, navItem, navLabel } from "./Sidebar";
 import { groupPlans, planCounts, planLabel, planStatus } from "./planState";
 import { Plan } from "./types";
@@ -30,19 +26,17 @@ function saveCollapsed(collapsed: boolean) {
 
 type Props = {
   plans: Plan[];
-  /** Workspaces in view; new plans go to the first unless the dialog picks another. */
+  /** Workspaces in view. */
   workspaces: string[];
   showWorkspace: boolean;
   selected: Plan | null;
   onSelect: (plan: Plan) => void;
-  onStarted: (workspace: string, id: string) => void;
-  /** Whether the New plan dialog is open; App owns it so the palette can open it too. */
-  creating: boolean;
-  onCreating: (creating: boolean) => void;
+  /** Opens the plan composer, which App owns so the palette can open it too. */
+  onCreating: () => void;
 };
 
 /** The planning sessions of the workspaces in view, in the sidebar (decision 36). */
-export function Plans({ plans, workspaces, showWorkspace, selected, onSelect, onStarted, creating, onCreating }: Props) {
+export function Plans({ plans, workspaces, showWorkspace, selected, onSelect, onCreating }: Props) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const [showDone, setShowDone] = useState(false);
   const { open, done } = groupPlans(plans, workspaces);
@@ -81,7 +75,7 @@ export function Plans({ plans, workspaces, showWorkspace, selected, onSelect, on
             <IconChevronDown />
           </span>
         </Button>
-        <Button variant="ghost" size="icon" className="size-[22px]" aria-label="New plan" title="Start a planning session" onClick={() => onCreating(true)}>
+        <Button variant="ghost" size="icon" className="size-[22px]" aria-label="New plan" title="Start a planning session" onClick={onCreating}>
           <IconPlus />
         </Button>
       </div>
@@ -96,62 +90,6 @@ export function Plans({ plans, workspaces, showWorkspace, selected, onSelect, on
           {showDone && done.map(card)}
         </>
       )}
-      {creating && (
-        <NewPlan
-          workspaces={workspaces}
-          onClose={() => onCreating(false)}
-          onStarted={(workspace, id) => {
-            onCreating(false);
-            onStarted(workspace, id);
-          }}
-        />
-      )}
     </section>
-  );
-}
-
-function NewPlan({ workspaces, onClose, onStarted }: { workspaces: string[]; onClose: () => void; onStarted: (workspace: string, id: string) => void }) {
-  const [workspace, setWorkspace] = useState(workspaces[0]);
-  const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    try {
-      const { id } = await api.createPlan(workspace, input);
-      onStarted(workspace, id);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog title="New planning session" onClose={onClose}>
-      <DialogForm onSubmit={submit}>
-        {workspaces.length > 1 && (
-          <Field label="Workspace">
-            <NativeSelect value={workspace} onChange={(e) => setWorkspace(e.target.value)}>
-              {workspaces.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
-        )}
-        <Field label="What do you want to plan?">
-          <Textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="The first line becomes the topic" rows={5} onKeyDown={submitOnEnter} required autoFocus />
-        </Field>
-        <Muted>Enter starts, Shift+Enter adds a line. Runs the workspace's agent in the repo root. It can read everything and create workitems, but cannot change code.</Muted>
-        <Button type="submit" variant="primary" disabled={busy}>
-          Start
-        </Button>
-        {error && <ErrorText>{error}</ErrorText>}
-      </DialogForm>
-    </Dialog>
   );
 }
