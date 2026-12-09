@@ -9,6 +9,7 @@ import { Login } from "./Login";
 import { PlanPanel } from "./PlanPanel";
 import { Plans } from "./Plans";
 import { PlanComposer } from "./PlanComposer";
+import { PlanDraft, emptyDraft } from "./composerState";
 import { QuickSearch } from "./QuickSearch";
 import { Sidebar } from "./Sidebar";
 import { Terminal } from "./Terminal";
@@ -237,8 +238,8 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [creatingPlan, setCreatingPlan] = useState(false);
   /** The main area, where the plan composer floats. */
   const [mainArea, setMainArea] = useState<HTMLElement | null>(null);
-  /** What was typed in the plan composer, per workspace; kept while it is closed, cleared once a session starts. */
-  const [planDrafts, setPlanDrafts] = useState<Record<string, string>>({});
+  /** What was typed and attached in the plan composer, per workspace; kept while it is closed, cleared once a session starts. */
+  const [planDrafts, setPlanDrafts] = useState<Record<string, PlanDraft>>({});
   /** What the palette can run, on the same conditions as the buttons it stands in for. */
   const actions: Action[] = [
     ...(workspace && activeBoard ? [{ label: "New workitem", run: () => setCreatingItem(true) }] : []),
@@ -345,7 +346,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
               onClose={() => setCreatingPlan(false)}
               onStarted={(planWorkspace, id) => {
                 setCreatingPlan(false);
-                setPlanDrafts((drafts) => ({ ...drafts, [planWorkspace]: "" }));
+                setPlanDrafts((drafts) => ({ ...drafts, [planWorkspace]: emptyDraft }));
                 reload();
                 navigate({ plan: { workspace: planWorkspace, id } });
               }}

@@ -429,6 +429,40 @@ test("the sidebar opens the workspace's settings, watchers and a new plan", asyn
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("the plan composer sends attached files with the request", async ({ page }) => {
+  await page.goto(base);
+  await page.getByRole("button", { name: "New plan" }).click();
+  const composer = page.getByRole("dialog", { name: "New planning session" });
+  await composer.getByRole("textbox", { name: "What do you want to plan?" }).fill("Look at these");
+  // The paperclip opens the file picker; the files show as a row with their sizes.
+  const chooser = page.waitForEvent("filechooser");
+  await composer.getByRole("button", { name: "Attach files" }).click();
+  await (await chooser).setFiles([
+    { name: "shot.png", mimeType: "image/png", buffer: Buffer.from("png") },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") },
+  ]);
+  const attached = composer.getByRole("list", { name: "Attached files" });
+  await expect(attached.getByRole("listitem")).toHaveCount(2);
+  await expect(attached).toContainText("shot.png");
+  await expect(attached).toContainText("3 B");
+  await composer.getByRole("button", { name: "Remove notes.txt" }).click();
+  await expect(attached.getByRole("listitem")).toHaveCount(1);
+  // With files the request is multipart: the text and one part per file. Answered here so no session starts.
+  await page.route("**/api/workspaces/demo/plans", (route) => route.fulfill({ status: 500, body: "stubbed" }));
+  const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/workspaces/demo/plans"));
+  await composer.getByRole("button", { name: "Start planning session" }).click();
+  const request = await posted;
+  expect(request.headers()["content-type"]).toMatch(/^multipart\/form-data; boundary=/);
+  const body = request.postDataBuffer()!.toString();
+  expect(body).toContain('name="input"');
+  expect(body).toContain("Look at these");
+  expect(body).toContain('name="files"; filename="shot.png"');
+  expect(body).not.toContain("notes.txt");
+  // A failed start keeps the files for another try.
+  await expect(composer).toContainText("Internal Server Error");
+  await expect(attached.getByRole("listitem")).toHaveCount(1);
+});
+
 test("at phone width every shell action stays reachable without horizontal scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await page.goto(base);

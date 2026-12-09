@@ -5,10 +5,12 @@ type Launched = { session: string };
 export class Unauthorized extends Error {}
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  // FormData goes as multipart; the browser sets its Content-Type with the boundary.
+  const form = body instanceof FormData;
   const response = await fetch(url, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined || form ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : form ? body : JSON.stringify(body),
   });
   if (response.status === 401 && url !== "/api/login") {
     throw new Unauthorized();
@@ -21,6 +23,13 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 }
 
 const segment = encodeURIComponent;
+
+function planForm(input: string, files: File[]): FormData {
+  const form = new FormData();
+  form.append("input", input);
+  for (const file of files) form.append("files", file, file.name);
+  return form;
+}
 const itemUrl = (item: Item) => `/api/workitems/${segment(item.workspace)}/${segment(item.dir)}`;
 const planUrl = (workspace: string, id: string) => `/api/plans/${segment(workspace)}/${segment(id)}`;
 
@@ -71,8 +80,9 @@ export const api = {
     request<Launched>("POST", `/api/workspaces/${segment(workspace)}/create`, { input, board }),
   fixBoard: (workspace: string, board: string) => request<Launched>("POST", `/api/workspaces/${segment(workspace)}/boards/${segment(board)}/fix`),
   plan: (workspace: string, id: string) => request<PlanDetail>("GET", planUrl(workspace, id)),
-  createPlan: (workspace: string, input: string) =>
-    request<{ id: string }>("POST", `/api/workspaces/${segment(workspace)}/plans`, { input }),
+  /** JSON without files; multipart (`input` and one `files` part each) with them (decision 109). */
+  createPlan: (workspace: string, input: string, files: File[] = []) =>
+    request<{ id: string }>("POST", `/api/workspaces/${segment(workspace)}/plans`, files.length ? planForm(input, files) : { input }),
   resumePlan: (plan: Plan) => request<void>("POST", `${planUrl(plan.workspace, plan.id)}/resume`),
   deletePlan: (plan: Plan) => request<void>("DELETE", planUrl(plan.workspace, plan.id)),
 };
