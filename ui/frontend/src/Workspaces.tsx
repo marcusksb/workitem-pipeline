@@ -266,10 +266,12 @@ type NewWorkitemProps = {
 };
 
 export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input, onInput, container, onClose, onCreated }: NewWorkitemProps) {
-  const [board, setBoard] = useState(onScreen);
+  const [picked, setBoard] = useState(onScreen);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const boards = (pipelines?.[workspace.name] ?? []).map((b) => b.name);
+  // A workspace switch (the palette works with the card open) leaves a pick of the old workspace's boards.
+  const board = boards.includes(picked) ? picked : onScreen;
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (!canSend(input, busy)) return;
@@ -292,6 +294,7 @@ export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input
           label="Task"
           placeholder={`${workspace.issue_tracker === "github" ? "GitHub issue" : "Jira key"}, Sentry URL or task description`}
           container={container}
+          readOnly={busy}
         />
         <div className="flex items-center gap-2">
           <p className="flex-1 px-1.5 text-[13px] leading-snug text-muted-foreground">

@@ -60,10 +60,12 @@ type TextProps = {
   label?: string;
   /** The area the card floats in; the text grows up to 40% of its height. */
   container?: HTMLElement | null;
+  /** Set while the text is being sent: a successful send clears the draft, so text typed meanwhile would be lost. */
+  readOnly?: boolean;
 };
 
 /** The borderless text area, growing with its content; Enter submits the form, Shift+Enter adds a line. */
-export function ComposerText({ value, onChange, placeholder, label = placeholder, container }: TextProps) {
+export function ComposerText({ value, onChange, placeholder, label = placeholder, container, readOnly }: TextProps) {
   const text = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = text.current;
@@ -81,6 +83,7 @@ export function ComposerText({ value, onChange, placeholder, label = placeholder
       onKeyDown={submitOnEnter}
       placeholder={placeholder}
       aria-label={label}
+      readOnly={readOnly}
       rows={1}
       className="w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground"
     />

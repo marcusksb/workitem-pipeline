@@ -1,0 +1,46 @@
+import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+import { useLayoutEffect, useRef } from "react";
+import { Dialog as DialogPrimitive } from "radix-ui";
+import { cn } from "@/lib/utils";
+import { submitOnEnter } from "./Dialog";
+import { DialogContent } from "@/components/ui/dialog";
+import { IconArrowUp, IconChevronDown } from "./icons";
+import { composerHeight } from "./composerState";
+/** The parts of the floating composer card (decision 105): the plan composer and the New workitem
+ * dialog are both built from them, so they look and behave alike. */
+/** The text area's height with one line, in px; it grows from here. */
+const MIN_HEIGHT = 48;
+/** A card floating centered over the main area. Open while mounted; Escape or a click outside closes it. */
+export function ComposerCard({ title, container, busy, onClose, children }) {
+    return (_jsx(DialogPrimitive.Root, { open: true, onOpenChange: (open) => !open && !busy && onClose(), children: _jsxs(DialogContent, { container: container, showCloseButton: false, "aria-describedby": undefined, onOpenAutoFocus: (e) => {
+                // Focus the text with the cursor at the end, once on open, so a reopened draft continues.
+                const el = e.currentTarget.querySelector("textarea");
+                if (!el)
+                    return;
+                e.preventDefault();
+                el.focus();
+                el.setSelectionRange(el.value.length, el.value.length);
+            }, overlayClassName: cn(container && "absolute", "bg-black/15 backdrop-blur-none"), className: cn(container && "absolute max-h-[calc(100%-3rem)]", "plan-composer max-w-[640px] gap-0 rounded-2xl p-0 data-[state=open]:zoom-in-[0.98] shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)]"), children: [_jsx(DialogPrimitive.Title, { className: "sr-only", children: title }), children] }) }));
+}
+/** The borderless text area, growing with its content; Enter submits the form, Shift+Enter adds a line. */
+export function ComposerText({ value, onChange, placeholder, label = placeholder, container, readOnly }) {
+    const text = useRef(null);
+    useLayoutEffect(() => {
+        const el = text.current;
+        if (!el)
+            return;
+        el.style.height = "auto";
+        const { height, scrolls } = composerHeight(el.scrollHeight, container?.clientHeight ?? window.innerHeight, MIN_HEIGHT);
+        el.style.height = `${height}px`;
+        el.style.overflowY = scrolls ? "auto" : "hidden";
+    }, [value, container]);
+    return (_jsx("textarea", { ref: text, value: value, onChange: (e) => onChange(e.target.value), onKeyDown: submitOnEnter, placeholder: placeholder, "aria-label": label, readOnly: readOnly, rows: 1, className: "w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground" }));
+}
+/** The compact picker (`name ▾`) beside the send button. */
+export function ComposerSelect({ label, value, onChange, children }) {
+    return (_jsxs("label", { className: "relative flex items-center rounded-md text-[14px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground", children: [_jsx("span", { className: "sr-only", children: label }), _jsx("select", { value: value, onChange: onChange, className: "h-8 max-w-[12rem] cursor-pointer appearance-none truncate bg-transparent py-0 pr-6 pl-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30 rounded-md", children: children }), _jsx("span", { className: "pointer-events-none absolute right-1.5", "aria-hidden": "true", children: _jsx(IconChevronDown, {}) })] }));
+}
+/** The round arrow button that submits the form. */
+export function ComposerSend({ label, disabled }) {
+    return (_jsx("button", { type: "submit", "aria-label": label, title: `${label} (Enter)`, disabled: disabled, className: "grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40", children: _jsx(IconArrowUp, {}) }));
+}

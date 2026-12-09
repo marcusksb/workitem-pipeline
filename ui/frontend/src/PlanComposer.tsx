@@ -44,7 +44,7 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
   return (
     <ComposerCard title="New planning session" container={container} busy={busy} onClose={onClose}>
       <form onSubmit={submit} className="flex flex-col gap-1 p-3">
-        <ComposerText value={input} onChange={setInput} placeholder="What do you want to plan?" container={container} />
+        <ComposerText value={input} onChange={setInput} placeholder="What do you want to plan?" container={container} readOnly={busy} />
         {/* Attachments (a row of files and a paperclip button left of the picker) go here later. */}
         <div className="flex items-center gap-2">
           <p className="flex-1 px-1.5 text-[13px] leading-snug text-muted-foreground">The agent can read everything and create workitems, but cannot change code.</p>
