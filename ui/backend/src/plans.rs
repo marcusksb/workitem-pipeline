@@ -307,7 +307,7 @@ pub async fn resume(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
     if tmux::named(&sessions, &workspace, &session).is_some() {
         return Err(conflict(format!("{session} is still running")));
     }
-    // A chat resume runs no turn until the human writes, so it starts waiting (decision 105).
+    // A chat resume runs no turn until the human writes, so it starts waiting (decision 106).
     let status = if launch::headless(&workspace, agent.kind) { "waiting" } else { "working" };
     workitem::set_fields(&path, &[("status", status)]).map_err(internal)?;
     if let Err(e) = launch::spawn_plan(&state, &session, &workspace, &path, &agent, Conversation::Resume(&agent_session), None).await {

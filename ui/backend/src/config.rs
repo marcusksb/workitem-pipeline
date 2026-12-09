@@ -83,7 +83,7 @@ impl Agent {
     }
 }
 
-/// How a workspace's item and planning sessions run (decision 105): `terminal`, the agent's own
+/// How a workspace's item and planning sessions run (decision 106): `terminal`, the agent's own
 /// interface in tmux, or `chat`, headless Claude with its conversation in files. Applies to the
 /// sessions started after the change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,7 +106,7 @@ pub struct Workspace {
     pub agent: Option<Agent>,
     /// `jira` or `github` (decision 62), from `workspace.toml`; `jira` when it names none.
     pub issue_tracker: String,
-    /// How item and planning sessions run (decision 105), from `workspace.toml`; `terminal` when
+    /// How item and planning sessions run (decision 106), from `workspace.toml`; `terminal` when
     /// it names none.
     pub session_ui: SessionUi,
     /// The gh login whose token every process of the workspace gets (decision 67); gh's active

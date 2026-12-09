@@ -1,4 +1,4 @@
-//! Chat sessions (decision 105): item and planning sessions of a workspace with `session_ui =
+//! Chat sessions (decision 106): item and planning sessions of a workspace with `session_ui =
 //! "chat"` run headless Claude (`-p`, stream-json) in the usual tmux session. Its conversation is
 //! two files per conversation id in the session's chat folder: `<id>.in.jsonl`, which a `tail -f`
 //! feeds to Claude's stdin (see `launch::LAUNCH_CHAT`), and `<id>.out.jsonl`, which Claude's stdout
@@ -244,7 +244,7 @@ fn read_from(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
 /// Sends every line of the output file as a text frame, from its start, then each line as it is
 /// appended. Only whole lines are sent: Claude's write may be caught half done. The pending
 /// permission requests of the conversation (`key`) go out as a `permission` frame whenever they
-/// change, and on connect when there are any (decision 106).
+/// change, and on connect when there are any (decision 107).
 async fn follow(mut socket: WebSocket, path: PathBuf, state: Shared, key: String) {
     let mut sent = vec![];
     let mut offset = 0u64;

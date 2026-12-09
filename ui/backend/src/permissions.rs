@@ -1,4 +1,4 @@
-//! The `permission` MCP tool of chat sessions (decision 106): Claude's `--permission-prompt-tool`
+//! The `permission` MCP tool of chat sessions (decision 107): Claude's `--permission-prompt-tool`
 //! calls it when a tool needs the human's yes, and the call stays open until the UI answers.
 
 use std::path::PathBuf;

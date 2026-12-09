@@ -173,7 +173,7 @@ struct Launch<'a> {
     mcp: Option<&'a Mcp>,
     /// A planning session: opencode asks before shell commands, as Claude does there.
     plan: bool,
-    /// A headless Claude session: its permission prompts go to the `permission` tool of `mcp` (decision 106).
+    /// A headless Claude session: its permission prompts go to the `permission` tool of `mcp` (decision 107).
     chat: bool,
 }
 
@@ -456,7 +456,7 @@ pub fn headless(workspace: &Workspace, kind: AgentKind) -> bool {
 }
 
 /// The flags that make Claude headless with a stream-json conversation on stdin and stdout
-/// (decision 105). `--verbose` is required with `-p` and stream-json output; user messages are
+/// (decision 106). `--verbose` is required with `-p` and stream-json output; user messages are
 /// echoed so the output file holds the whole conversation.
 const CHAT_FLAGS: [&str; 7] = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages"];
 

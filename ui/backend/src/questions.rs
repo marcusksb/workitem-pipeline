@@ -85,7 +85,7 @@ pub(crate) fn summary(question: &str) -> String {
 
 #[derive(Deserialize)]
 pub struct Mode {
-    /// The session runs headless, so it gets the `permission` tool (decision 106).
+    /// The session runs headless, so it gets the `permission` tool (decision 107).
     #[serde(default)]
     chat: bool,
 }
@@ -118,7 +118,7 @@ pub async fn mcp(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath
     serve(&state, &workspace, Caller::Item { dir: &dir, chat: mode.chat }, body).await
 }
 
-/// The MCP endpoint of a chat planning session (decision 106).
+/// The MCP endpoint of a chat planning session (decision 107).
 pub async fn plan_mcp(State(state): State<Shared>, UrlPath((workspace, id)): UrlPath<(String, String)>, body: Bytes) -> Response {
     let Some(workspace) = state.store.workspace(&workspace) else {
         return StatusCode::NOT_FOUND.into_response();
