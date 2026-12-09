@@ -93,7 +93,7 @@ export function Chat({ target }: { target: ChatTarget }) {
   };
 
   return (
-    <div className="chat flex min-h-0 flex-1 flex-col gap-2" data-testid="chat">
+    <div className="chat flex min-h-0 flex-1 flex-col gap-2 rounded-lg bg-sidebar p-3" data-testid="chat">
       <div
         ref={list}
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1"
