@@ -34,10 +34,12 @@ type Props = {
   onBoardChanged: () => void;
   /** Called once the board on screen was deleted. */
   onBoardDeleted: () => void;
+  /** The main area, where the New workitem dialog floats. */
+  container?: HTMLElement | null;
 };
 
 /** The bar above the board: which board and repo, Search, Board or List, New workitem, Board settings, and the light/dark toggle. */
-export function TopBar({ workspace, pipelines, board, activeItems, view, onView, onSearch, error, creating, onCreating, onCreated, boardItems, onBoardChanged, onBoardDeleted }: Props) {
+export function TopBar({ workspace, pipelines, board, activeItems, view, onView, onSearch, error, creating, onCreating, onCreated, boardItems, onBoardChanged, onBoardDeleted, container }: Props) {
   const [editing, setEditing] = useState(false);
   const theme = useTheme();
   const themeLabel = theme.dark ? "Switch to light mode" : "Switch to dark mode";
@@ -112,6 +114,7 @@ export function TopBar({ workspace, pipelines, board, activeItems, view, onView,
           pipelines={pipelines}
           board={board}
           input={draft}
+          container={container}
           onInput={setDraft}
           onClose={() => onCreating(false)}
           onCreated={() => {
