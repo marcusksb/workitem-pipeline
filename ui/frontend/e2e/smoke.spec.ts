@@ -888,6 +888,17 @@ test("a chat session shows the conversation, takes messages, answers permissions
   await card.locator("summary").click();
   await expect(card.locator("pre").last()).toHaveText("hi");
 
+  // An unsent draft survives switching tabs and items.
+  await box.fill("draft");
+  await page.getByRole("tab", { name: "Brief" }).click();
+  await page.getByRole("tab", { name: "Agent" }).click();
+  await expect(box).toHaveValue("draft");
+  await page.goto(`${base.split("#")[0]}#demo/T-1-demo/brief`);
+  await expect(page.locator(".detail")).toContainText("Demo");
+  await page.goto(`${base.split("#")[0]}#demo/T-10-chat/agent`);
+  await expect(box).toHaveValue("draft");
+  await expect(box).toBeFocused();
+
   // Enter sends, Shift+Enter writes a new line; the turn then runs, so Stop shows.
   await box.fill("first");
   await box.press("Shift+Enter");

@@ -9,6 +9,9 @@ import { ErrorText, prose } from "./parts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+/** Unsent text per chat (its target as JSON). Switching tabs or items unmounts the chat; the draft waits here until the page reloads. */
+const drafts = new Map<string, string>();
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The conversation of a headless Claude session (decision 105): its history, then what Claude appends. The stream is
@@ -111,7 +114,7 @@ export function Chat({ target }: { target: ChatTarget }) {
         )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <Composer running={state.running} model={state.model} onSend={send} onStop={() => void stop()} />
+      <Composer draftKey={key} running={state.running} model={state.model} onSend={send} onStop={() => void stop()} />
     </div>
   );
 }
@@ -282,9 +285,20 @@ function QuestionCard({ questions, busy, onAnswer, onSkip }: { questions: Return
 }
 
 /** The input: Enter sends, Shift+Enter makes a newline, and it grows with its text. */
-function Composer({ running, model, onSend, onStop }: { running: boolean; model?: string; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
-  const [text, setText] = useState("");
+function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: string; running: boolean; model?: string; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
+  const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (text) drafts.set(draftKey, text);
+    else drafts.delete(draftKey);
+  }, [draftKey, text]);
+  // Opening the Agent tab mounts the chat, so the human can type right away, as in the terminal; a kept draft continues at its end.
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
   useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
@@ -305,8 +319,6 @@ function Composer({ running, model, onSend, onStop }: { running: boolean; model?
     <div className="flex flex-col gap-1 rounded-2xl border border-border bg-card p-3 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)]">
       <textarea
         ref={area}
-        // Opening the Agent tab mounts the chat, so the human can type right away, as in the terminal.
-        autoFocus
         rows={1}
         value={text}
         aria-label="Message"
