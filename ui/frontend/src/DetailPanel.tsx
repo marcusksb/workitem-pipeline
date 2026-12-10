@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { api, itemTerminal } from "./api";
 import { AgentStatus } from "./AgentStatus";
-import { boardLabel, boardOfWorkspace, isBlocked, KIND_ICONS, openDependencies, shownBoard, stageLabel, stageTitle, stripFrontmatter } from "./boardState";
+import { boardLabel, boardOfWorkspace, isBlocked, KIND_ICONS, openDependencies, shownBoard, showsBlockedBar, stageLabel, stageTitle, stripFrontmatter } from "./boardState";
 import { Gate, Item, Pipelines } from "./types";
 import { AgentActions } from "./AgentActions";
 import { BriefEditor } from "./BriefEditor";
@@ -209,7 +209,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
           <Properties item={live} pipelines={pipelines} onBoard={onBoard}>
             <FollowUpsChip followUps={live.follow_ups} onClick={() => onTab("follow-ups")} />
           </Properties>
-          {isBlocked(live) && <BlockedBar item={live} runner={runner} onStartAgent={live.session ? undefined : startAgent} />}
+          {showsBlockedBar(live, tab) && <BlockedBar item={live} runner={runner} onStartAgent={live.session ? undefined : startAgent} />}
           {live.gate && <GateBar item={live} gate={live.gate} runner={runner} onDiscuss={live.session ? undefined : discuss} />}
           <StageActions item={live} onDone={() => void reload()} onSession={() => mounted.current && onTab("agent")} />
           {runner.error && <ErrorText>{runner.error}</ErrorText>}

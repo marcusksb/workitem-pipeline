@@ -2,6 +2,13 @@ import { Item, Pipelines } from "./types";
 
 export const isBlocked = (item: Item) => item.agent_status.startsWith("blocked");
 
+/** The status a chat session gets at each turn end (`chat.rs::WAITING_FOR_INPUT`, decision 113); change both together. */
+const WAITING_FOR_INPUT = "blocked: waiting for input";
+
+/** The alert box of a blocked item. Not on the *Agent* tab of a chat that only waits for the next message: the human is in that chat (113). */
+export const showsBlockedBar = (item: Item, tab: string) =>
+  isBlocked(item) && !(tab === "agent" && item.chat && item.agent_status === WAITING_FOR_INPUT);
+
 export const isWorking = (item: Item) => item.agent_status === "working";
 
 /** `waiting: <what>`: the agent idles on purpose (CI, a deploy) and needs nobody. */
