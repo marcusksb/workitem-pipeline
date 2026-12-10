@@ -377,8 +377,9 @@ export function TerminalPage({ path }: { path: string }) {
 
 function SessionPage({ path, onUnauthorized }: { path: string; onUnauthorized: () => void }) {
   const target = chatTargetOf(path);
-  const { data: state, error } = usePolling(() => (target ? api.state() : Promise.resolve(undefined)), 3000, path, onUnauthorized);
-  const chat = target && state && ("plan" in target ? state.plans.find((p) => p.workspace === target.workspace && p.id === target.plan)?.chat : state.items.find((i) => i.workspace === target.workspace && i.dir === target.item)?.chat);
+  // Only this session's own item or plan: `api.state()` builds every item of every workspace.
+  const { data: found, error } = usePolling<{ chat: boolean } | undefined>(() => (!target ? Promise.resolve(undefined) : "plan" in target ? api.plan(target.workspace, target.plan) : api.detail(target.workspace, target.item)), 3000, path, onUnauthorized);
+  const chat = target && found?.chat;
   const title = decodeURIComponent(path.replace(/^(terminal|session)\//, ""));
   return target && chat ? (
     <div className="flex h-screen flex-col gap-2 p-3">
@@ -388,7 +389,7 @@ function SessionPage({ path, onUnauthorized }: { path: string; onUnauthorized: (
   ) : (
     <div className="flex h-screen flex-col bg-black">
       <div className="px-2 py-1 font-mono text-[14px] text-[#ccc]">{title}</div>
-      {target && !state && !error ? null : <Terminal path={path} />}
+      {target && !found && !error ? null : <Terminal path={path} />}
     </div>
   );
 }
