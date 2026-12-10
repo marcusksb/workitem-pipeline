@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerMessage, applyLine, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
 
 const fold = (...lines: unknown[]): ChatState => lines.reduce<ChatState>((state, line) => applyLine(state, typeof line === "string" ? line : JSON.stringify(line)), emptyChat);
 const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
@@ -166,5 +166,37 @@ describe("tool cards", () => {
     ]);
     expect(editsOf(call("MultiEdit", { edits: [{ old_string: "", new_string: "x" }, { old_string: "y", new_string: "" }] }))).toEqual([[{ sign: "+", text: "x" }], [{ sign: "-", text: "y" }]]);
     expect(editsOf(call("Bash", {}))).toEqual([]);
+  });
+});
+
+describe("applyLines", () => {
+  const lines = [
+    { type: "system", subtype: "init", model: "claude-opus-5-5" },
+    user("hello"),
+    assistant({ type: "text", text: "Looking" }, toolUse("t1", "Bash", { command: "ls" }), toolUse("t2", "Read", { file_path: "/a" })),
+    toolResult("t1", "a.txt"),
+    toolResult("t2", [{ type: "text", text: "boom" }], true),
+    { type: "permission", requests: [{ id: "r1", tool_name: "Bash", tool_use_id: "t3" }] },
+    user("typed by the human"),
+    { type: "result", subtype: "success" },
+    { type: "session_start" },
+    "not json",
+  ].map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
+  const start = withSent(emptyChat, "typed by the human");
+
+  it("equals folding the lines one at a time", () => {
+    expect(applyLines(start, lines)).toEqual(lines.reduce(applyLine, start));
+    expect(applyLines(start, lines).turns).toHaveLength(5);
+  });
+
+  it("leaves the input state alone and keeps the turns it did not touch", () => {
+    const before = applyLines(emptyChat, lines.slice(0, 3));
+    const snapshot = structuredClone(before);
+    const after = applyLines(before, lines.slice(3, 5));
+    expect(before).toEqual(snapshot);
+    expect(after.turns[0]).toBe(before.turns[0]);
+    expect(after.turns[1]).toBe(before.turns[1]);
+    expect(after.turns[2]).not.toBe(before.turns[2]);
+    expect(after.turns[2]).toMatchObject({ call: { result: { text: "a.txt", isError: false } } });
   });
 });
