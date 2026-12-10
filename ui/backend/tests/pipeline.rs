@@ -3361,7 +3361,7 @@ async fn a_session_moves_between_chat_and_terminal_as_one_run() {
     assert_eq!(field(&w.ws, dir, "agent_status"), "working");
     let items = state(&w, "items").await;
     assert!(items.contains(r#""chat":false"#) && items.contains(r#""switch_to":"chat""#), "{items}");
-    let out = fs::read_to_string(chat_out(&w.ws.join(dir).join("chat"))).unwrap();
+    let out = fs::read_to_string(chat_out(&w.ws.join(dir).join(".chat"))).unwrap();
     assert!(out.trim_end().ends_with(r#"{"type":"workload_switch","to":"terminal"}"#), "{out}");
     let runs = fs::read_to_string(w.ws.join(dir).join("runs.jsonl")).unwrap();
     assert_eq!(runs.lines().count(), 1, "the same run continues: {runs}");
@@ -3376,7 +3376,7 @@ async fn a_session_moves_between_chat_and_terminal_as_one_run() {
     assert!(log.contains(&format!("resume={id}")) && log.contains("flag=-p") && log.contains("flag=--input-format"), "{log}");
     assert_eq!(chat_tag(&w, &session), id, "same conversation, same files");
     assert_eq!(field(&w.ws, dir, "agent_status"), "blocked: waiting for input");
-    let out = fs::read_to_string(chat_out(&w.ws.join(dir).join("chat"))).unwrap();
+    let out = fs::read_to_string(chat_out(&w.ws.join(dir).join(".chat"))).unwrap();
     assert!(out.contains(r#"{"type":"workload_switch","to":"chat"}"#) && out.trim_end().ends_with(r#"{"type":"session_start"}"#), "{out}");
     assert_eq!(fs::read_to_string(w.ws.join(dir).join("runs.jsonl")).unwrap().lines().count(), 1);
 

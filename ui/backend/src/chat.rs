@@ -95,7 +95,7 @@ impl Chat {
     }
 }
 
-/// Appends the marker that says where a conversation's mode changed (decision 108); the chat
+/// Appends the marker that says where a conversation's mode changed (decision 109); the chat
 /// shows it as a divider. Best effort: a missing marker only loses the divider.
 pub fn mark_switch(dir: &Path, id: &str, to_chat: bool) {
     if !valid_conversation(id) {

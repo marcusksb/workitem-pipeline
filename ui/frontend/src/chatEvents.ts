@@ -10,7 +10,7 @@ export type Turn =
   | { kind: "user"; text: string }
   | { kind: "assistant"; text: string }
   | { kind: "tool"; call: ToolCall }
-  /** Where the session moved to the terminal or back (decision 108); the terminal's turns are not shown. */
+  /** Where the session moved to the terminal or back (decision 109); the terminal's turns are not shown. */
   | { kind: "switch"; to: "chat" | "terminal" };
 
 /** A permission request that waits for the human (decision 107), as the `permission` frame carries it. */

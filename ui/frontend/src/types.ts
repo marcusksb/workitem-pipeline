@@ -69,7 +69,7 @@ export type Item = {
   session: boolean;
   /** The running session is a chat session (decision 106), not a terminal. */
   chat: boolean;
-  /** The mode the session can be moved to (decision 108), or null. */
+  /** The mode the session can be moved to (decision 109), or null. */
   switch_to: "terminal" | "chat" | null;
   /** What the board allows in the item's current stage. */
   gate: Gate | null;

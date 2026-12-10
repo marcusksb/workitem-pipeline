@@ -67,7 +67,7 @@ pub async fn resume_item(state: &AppState, session: &str, workspace: &Workspace,
     launch(state, session, workspace, Scope::Item(place), None, None, Some((record, headless(workspace, AgentKind::Claude)))).await
 }
 
-/// Moves the item's live session between the chat and the terminal (decision 108): the session
+/// Moves the item's live session between the chat and the terminal (decision 109): the session
 /// ends and the same conversation continues under the same name in the other mode, `to_chat`
 /// or not. A marker line in the chat's output records where the mode changed. The caller holds
 /// `AppState::busy`, so neither the reaper nor the dispatcher sees the gap. The new process starts

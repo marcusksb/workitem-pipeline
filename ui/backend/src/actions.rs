@@ -371,7 +371,7 @@ pub struct Switch {
     to: Mode,
 }
 
-/// Moves the item's live session between the chat and the terminal (decision 108): the same
+/// Moves the item's live session between the chat and the terminal (decision 109): the same
 /// conversation continues in the other mode. The old session is gone once the new one starts, so
 /// a failed start blocks the item with the cause instead of letting the dispatcher start a fresh
 /// handler over the conversation.
@@ -406,7 +406,7 @@ pub async fn switch_session(
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
     // A chat resume runs no turn until the human writes, so no `Stop` hook would end a `working`
-    // (decision 105); this also drops a permission block of the headless session being killed.
+    // (decision 106); this also drops a permission block of the headless session being killed.
     // An open `ask_parent` question stays visible to the parent's watcher.
     let status = if to_chat { crate::chat::WAITING_FOR_INPUT } else { "working" };
     workitem::set_field_if(&path, "agent_status", status, |s| !s.starts_with(crate::questions::ASKING)).map_err(internal)?;

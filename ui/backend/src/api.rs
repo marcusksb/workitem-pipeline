@@ -349,7 +349,7 @@ pub struct Item {
     session: bool,
     /// The running session is a chat session (decision 106).
     chat: bool,
-    /// The mode the session can be moved to (decision 108): `terminal` from a chat session, `chat`
+    /// The mode the session can be moved to (decision 109): `terminal` from a chat session, `chat`
     /// from a terminal one of a Claude run in a chat workspace; `None` otherwise.
     switch_to: Option<&'static str>,
     #[serde(flatten)]
