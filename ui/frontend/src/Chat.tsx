@@ -5,6 +5,7 @@ import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
 import { answerMessage, applyLine, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
 import { IconArrowUp, IconStop } from "./icons";
+import { chatLinks } from "./markdownLinks";
 import { ErrorText, prose } from "./parts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -188,7 +189,7 @@ function TurnView({
   return (
     <div className="max-w-[95%]">
       <div className={cn(prose, "[overflow-wrap:anywhere]")}>
-        <Markdown remarkPlugins={[remarkGfm]}>{turn.text}</Markdown>
+        <Markdown remarkPlugins={[remarkGfm]} components={chatLinks}>{turn.text}</Markdown>
       </div>
       {commands.map((command, index) => (
         <div key={index} className="mt-1.5 flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
