@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { api, itemTerminal } from "./api";
 import { AgentStatus } from "./AgentStatus";
-import { boardLabel, boardOfWorkspace, isBlocked, KIND_ICONS, openDependencies, shownBoard, stageLabel, stageTitle, stripFrontmatter } from "./boardState";
+import { boardLabel, boardOfWorkspace, isBlocked, KIND_ICONS, openDependencies, shownBoard, showsBlockedBar, stageLabel, stageTitle, stripFrontmatter } from "./boardState";
 import { Gate, Item, Pipelines } from "./types";
 import { AgentActions } from "./AgentActions";
 import { BriefEditor } from "./BriefEditor";
@@ -117,7 +117,7 @@ function BlockedBar({ item, runner: { busy, run }, onStartAgent }: { item: Item;
 }
 
 /** Stage, board (click to show it), issue and PR of the item, as the pills the card uses, then the agent status unless blocked, then `children`. */
-function Properties({ item, pipelines, onBoard, children }: { item: Item; pipelines: Pipelines | undefined; onBoard: (board: string) => void; children?: ReactNode }) {
+function Properties({ item, tab, pipelines, onBoard, children }: { item: Item; tab: Tab; pipelines: Pipelines | undefined; onBoard: (board: string) => void; children?: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5 *:max-w-full">
       <Badge>
@@ -132,7 +132,7 @@ function Properties({ item, pipelines, onBoard, children }: { item: Item; pipeli
       </Badge>
       <IssueBadge item={item} />
       <PrStatus item={item} />
-      {!isBlocked(item) && <AgentStatus item={{ agent_status: item.agent_status, gate: null, approved: item.approved, review: item.review }} />}
+      {!showsBlockedBar(item, tab) && <AgentStatus item={{ agent_status: item.agent_status, gate: null, approved: item.approved, review: item.review }} />}
       {children}
     </div>
   );
@@ -206,10 +206,10 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
               <IconPanelRightClose />
             </Button>
           </div>
-          <Properties item={live} pipelines={pipelines} onBoard={onBoard}>
+          <Properties item={live} tab={tab} pipelines={pipelines} onBoard={onBoard}>
             <FollowUpsChip followUps={live.follow_ups} onClick={() => onTab("follow-ups")} />
           </Properties>
-          {isBlocked(live) && <BlockedBar item={live} runner={runner} onStartAgent={live.session ? undefined : startAgent} />}
+          {showsBlockedBar(live, tab) && <BlockedBar item={live} runner={runner} onStartAgent={live.session ? undefined : startAgent} />}
           {live.gate && <GateBar item={live} gate={live.gate} runner={runner} onDiscuss={live.session ? undefined : discuss} />}
           <StageActions item={live} onDone={() => void reload()} onSession={() => mounted.current && onTab("agent")} />
           {runner.error && <ErrorText>{runner.error}</ErrorText>}
