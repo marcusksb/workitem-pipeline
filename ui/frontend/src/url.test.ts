@@ -4,9 +4,9 @@ import { readRoute, routeHash } from "./url";
 describe("readRoute", () => {
   it("parses item, item with tab, and percent-encoded segments", () => {
     expect(readRoute("#app/x-1")).toEqual({ item: { workspace: "app", dir: "x-1" } });
-    expect(readRoute("#app/x-1/terminal")).toEqual({
+    expect(readRoute("#app/x-1/agent")).toEqual({
       item: { workspace: "app", dir: "x-1" },
-      tab: "terminal",
+      tab: "agent",
     });
     expect(readRoute("#app/x-1/follow-ups")).toEqual({ item: { workspace: "app", dir: "x-1" }, tab: "follow-ups" });
     expect(readRoute("#app/x-1/costs")).toEqual({ item: { workspace: "app", dir: "x-1" }, tab: "costs" });
@@ -15,6 +15,11 @@ describe("readRoute", () => {
       item: { workspace: "my proj", dir: "a/b" },
       tab: "files",
     });
+  });
+
+  it("reads the old terminal tab as the agent tab", () => {
+    expect(readRoute("#app/x-1/terminal")).toEqual({ item: { workspace: "app", dir: "x-1" }, tab: "agent" });
+    expect(routeHash({ item: { workspace: "app", dir: "x-1" }, tab: "agent" })).toBe("#app/x-1/agent");
   });
 
   it("reads the board, with or without an item", () => {

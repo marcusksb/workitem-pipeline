@@ -10,6 +10,8 @@ use std::{
 use axum::{body::Body, http::{header, Request, StatusCode}};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
+use futures_util::StreamExt;
+use tokio_tungstenite::{connect_async, tungstenite::{client::IntoClientRequest, Message}};
 use workitem_ui::{config::Store, dispatch, router, AppState, Shared};
 
 mod common;
@@ -19,7 +21,9 @@ use common::{eventually, Tmux};
 const STUB: &str = r#"#!/bin/bash
 repo="$WORKITEM_REPO"
 file="$WORKITEM_FILE"
-{ echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --resume ] && echo "resume=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
+{ echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --resume ] && echo "resume=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; [ "${a[$i]}" = --permission-prompt-tool ] && echo "permission_tool=${a[$((i+1))]}"; done; for f in "$@"; do case "$f" in -*) echo "flag=$f" ;; esac; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
+# Headless chat session: echoes every input line to stdout, as --replay-user-messages does, and ends on "quit".
+case " $* " in *" --input-format "*) while IFS= read -r line; do printf '%s\n' "$line"; case "$line" in *quit*) exit 0 ;; esac; done; exit 0 ;; esac
 [ -n "$WORKITEM" ] && echo "$PWD|$WORKITEM_REPO|$WORKITEM_WORKTREE" > "$LOGDIR/../cwd-$WORKITEM"
 if [ -n "$WORKITEM" ]; then
   stage=$(perl -ne 'print $1 if /^stage:\s*(\S+)/' "$file")
@@ -1450,9 +1454,14 @@ async fn review_forgets_the_conflict_head_while_the_fixer_is_blocked() {
 
 /// What clearing a block in the UI leaves behind once the session is gone.
 fn set_ok(ws: &Path, dir: &str) {
+    set_status(ws, dir, "ok");
+}
+
+fn set_status(ws: &Path, dir: &str, status: &str) {
     let file = ws.join(dir).join("workitem.md");
     let text = fs::read_to_string(&file).unwrap();
-    let text = text.lines().map(|l| if l.starts_with("agent_status:") { "agent_status: ok" } else { l }).collect::<Vec<_>>().join("\n");
+    let line = format!("agent_status: {status}");
+    let text = text.lines().map(|l| if l.starts_with("agent_status:") { line.as_str() } else { l }).collect::<Vec<_>>().join("\n");
     fs::write(&file, text + "\n").unwrap();
 }
 
@@ -1610,6 +1619,7 @@ async fn state_serves_items_sessions_and_plans_in_one_response() {
     assert_eq!(state["items"].as_array().unwrap().iter().filter(|i| i["session"] == true).count(), 1);
     assert_eq!(state["sessions"][0]["name"], "wi-new-a");
     assert_eq!(state["plans"][0]["live"], true);
+    assert_eq!((&state["plans"][0]["chat"], &state["items"][0]["chat"]), (&serde_json::json!(false), &serde_json::json!(false)), "a terminal session is no chat");
 }
 
 #[tokio::test]
@@ -2757,7 +2767,11 @@ async fn stage_settings_are_edited_from_the_ui_and_shown_in_the_stage_source() {
 /// One JSON-RPC message to an item's MCP endpoint (`questions.rs`), as an agent sends it: with the
 /// Bearer token, not the cookie.
 async fn mcp(w: &World, dir: &str, message: serde_json::Value) -> (StatusCode, serde_json::Value) {
-    let request = Request::post(format!("/api/mcp/app/{dir}"))
+    mcp_at(w, &format!("/api/mcp/app/{dir}"), message).await
+}
+
+async fn mcp_at(w: &World, uri: &str, message: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let request = Request::post(uri)
         .header(header::HOST, format!("127.0.0.1:{}", w.state.port))
         .header(header::AUTHORIZATION, format!("Bearer {}", w.token))
         .header(header::CONTENT_TYPE, "application/json")
@@ -2888,4 +2902,487 @@ async fn item_sessions_get_the_questions_server_with_the_token_in_a_private_file
     let server = &config["mcpServers"]["workitem"];
     assert_eq!(server["url"], format!("http://127.0.0.1:{}/api/mcp/app/T-77-item", w.state.port));
     assert_eq!(server["headers"]["Authorization"], format!("Bearer {}", w.token));
+    // A permission or question call waits for the human, past Claude's default 60s.
+    assert_eq!(server["timeout"], 7 * 24 * 3600 * 1000);
+}
+
+/// The chat output file of the only conversation in `folder`.
+fn chat_out(folder: &Path) -> PathBuf {
+    let outs: Vec<PathBuf> = fs::read_dir(folder).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(".out.jsonl")).collect()).unwrap_or_default();
+    outs.into_iter().next().unwrap_or_else(|| folder.join("none"))
+}
+
+/// The conversation lines of an output file, without the marker each start appends.
+fn lines(path: &Path) -> Vec<serde_json::Value> {
+    let all = fs::read_to_string(path).unwrap_or_default().lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).collect::<Vec<_>>();
+    all.into_iter().filter(|l| l["type"] != "session_start").collect()
+}
+
+/// Reads text frames from `socket` until `seen` holds `n` lines; fails after 5 seconds.
+async fn collect<S>(socket: &mut S, n: usize, seen: &mut Vec<String>) -> Result<(), tokio::time::error::Elapsed>
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while seen.len() < n {
+            if let Some(Ok(Message::Text(t))) = socket.next().await {
+                seen.push(t.to_string());
+            }
+        }
+    })
+    .await
+}
+
+/// Whether the session's pane has exited (`remain-on-exit` keeps it).
+fn pane_dead(w: &World, session: &str) -> bool {
+    let out = std::process::Command::new("tmux").args(["-L", &w.tmux.0, "list-panes", "-a", "-F", "#{session_name} #{pane_dead}"]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().any(|l| l == format!("{session} 1"))
+}
+
+async fn chat_workspace(w: &World) {
+    let (status, body) = put(w, "/api/workspaces/app", r#"{"session_ui":"chat"}"#).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""session_ui":"chat""#), "{body}");
+}
+
+#[tokio::test]
+async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agent() {
+    let w = world();
+    let dir = "T-50-chat";
+    // A stage without a handler watcher, so the dispatcher does not start the item again.
+    write_item(&w.ws, dir, "ready_for_development", "");
+    let (status, _) = put(&w, "/api/workspaces/app", r#"{"session_ui":"window"}"#).await;
+    assert!(status.is_client_error(), "an unknown value is refused");
+    chat_workspace(&w).await;
+    assert!(state(&w, "workspaces").await.contains(r#""session_ui":"chat""#));
+    let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"x"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "no session yet");
+    let (status, _) = post(&w, "/api/workitems/app/none/chat/interrupt", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"prompt":"x"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let out = || chat_out(&w.ws.join(dir).join(".chat"));
+    eventually("the prompt came back on stdout", || !lines(&out()).is_empty()).await;
+    assert!(fs::read_to_string(out()).unwrap().starts_with("{\"type\":\"session_start\"}\n"), "the start is marked");
+    let first = &lines(&out())[0];
+    assert_eq!((first["type"].as_str(), first["message"]["role"].as_str()), (Some("user"), Some("user")));
+    assert!(first["message"]["content"].as_str().unwrap().contains("You are working on workitem T-50-chat"), "{first}");
+
+    let args = args_log(&w);
+    for flag in ["-p", "--input-format", "stream-json", "--output-format", "--verbose", "--replay-user-messages"] {
+        assert!(args.contains(&format!("flag={flag}\n")) || !flag.starts_with('-'), "{flag}: {args}");
+    }
+    assert!(args.contains("settings={") && args.contains("\"Stop\"") && args.contains("--turn-end"), "{args}");
+    assert!(!args.contains("last=You are working"), "the prompt is not an argument: {args}");
+    assert!(args.contains("permission_tool=mcp__workitem__permission\n"), "{args}");
+    let mcp = args.lines().find_map(|l| l.strip_prefix("mcp=")).expect("an --mcp-config file");
+    assert!(fs::read_to_string(mcp).unwrap().contains("/api/mcp/app/T-50-chat?chat=true"), "the endpoint knows the session is a chat");
+    let id = out().file_name().unwrap().to_str().unwrap().strip_suffix(".out.jsonl").unwrap().to_string();
+    assert!(args.contains(&format!("session_id={id}")), "{args}");
+    let tag = std::process::Command::new("tmux").args(["-L", &w.tmux.0, "show-options", "-v", "-t", &format!("=wi-{dir}:"), "@workitem_chat"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&tag.stdout).trim(), id);
+    let items = state(&w, "items").await;
+    assert!(items.contains(r#""chat":true"#), "the item says its session is a chat: {items}");
+
+    // A message and an interrupt are appended to the input and echoed by the stub. The message
+    // starts a turn, so the item the turn-end hook left waiting for input is working again.
+    set_status(&w.ws, dir, "blocked: waiting for input");
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"second \"one\""}"#).await;
+    assert_eq!((status, body.as_str()), (StatusCode::NO_CONTENT, ""));
+    assert_eq!(field(&w.ws, dir, "agent_status"), "working");
+    let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"  "}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/interrupt"), "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    eventually("message and interrupt arrived", || lines(&out()).len() == 3).await;
+    let all = lines(&out());
+    assert_eq!(all[1]["message"]["content"], "second \"one\"");
+    assert_eq!((all[2]["type"].as_str(), all[2]["request"]["subtype"].as_str()), (Some("control_request"), Some("interrupt")));
+
+    // The stream sends the history, then follows; a foreign Origin is refused.
+    let port = w.state.port;
+    let cookie = format!("wi_session={}", w.token);
+    let origin = format!("http://127.0.0.1:{port}");
+    let request = |origin: &str| {
+        let mut r = format!("ws://127.0.0.1:{port}/ws/chat/app/{dir}").into_client_request().unwrap();
+        r.headers_mut().insert(header::COOKIE, cookie.parse().unwrap());
+        r.headers_mut().insert(header::ORIGIN, origin.parse().unwrap());
+        r
+    };
+    assert!(connect_async(request("http://evil.example")).await.is_err());
+    let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
+    let mut seen: Vec<String> = vec![];
+    collect(&mut socket, 4, &mut seen).await.expect("history");
+    assert!(seen[2].contains("second"), "{seen:?}");
+    post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"live"}"#).await;
+    collect(&mut socket, 5, &mut seen).await.expect("a line appended later");
+    assert!(seen[4].contains("live"), "{seen:?}");
+
+    // A pending permission request is a `permission` frame on the stream, and its answer clears it.
+    let call = ask_permission(&w, &format!("/api/mcp/app/{dir}?chat=true"), serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
+    let permission_frame = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok().filter(|f| f["type"] == "permission");
+    let mut frame = None;
+    while frame.is_none() {
+        let Some(Ok(Message::Text(t))) = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next()).await.expect("a permission frame") else { continue };
+        frame = permission_frame(&t).filter(|f| f["requests"].as_array().is_some_and(|r| r.len() == 1));
+    }
+    let frame = frame.unwrap();
+    let asked = &frame["requests"][0];
+    assert_eq!((asked["tool_name"].as_str(), asked["input"]["command"].as_str()), (Some("Bash"), Some("ls")));
+    let body = format!(r#"{{"id":"{}","behavior":"allow"}}"#, asked["id"].as_str().unwrap());
+    assert_eq!(post(&w, &format!("/api/workitems/app/{dir}/chat/permission"), &body).await.0, StatusCode::NO_CONTENT);
+    call.await.unwrap();
+    let mut cleared = false;
+    while !cleared {
+        let Some(Ok(Message::Text(t))) = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next()).await.expect("a frame that clears the request") else { continue };
+        cleared = permission_frame(&t).is_some_and(|f| f["requests"].as_array().is_some_and(Vec::is_empty));
+    }
+
+    // The agent ends: tail must not keep the pane alive, so the session counts as dead and is reaped.
+    post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"quit"}"#).await;
+    eventually("the pane is dead", || pane_dead(&w, &format!("wi-{dir}"))).await;
+    let (status, _) = post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"late"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a dead session takes no messages");
+    assert!(!state(&w, "items").await.contains(r#""chat":true"#), "a dead session shows no chat");
+    // Dead between turns, it waits for input it can never get: reaped although blocked.
+    set_status(&w.ws, dir, "blocked: waiting for input");
+    settle(&w).await;
+    assert!(!w.tmux.has(&format!("wi-{dir}")), "the dispatcher reaped it");
+    assert_eq!(field(&w.ws, dir, "agent_status"), "ok");
+    let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
+    let mut history = vec![];
+    collect(&mut socket, 6, &mut history).await.expect("an ended session's history stays readable");
+
+    // The next run is a new conversation: the stream of the old one closes so the client reconnects.
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"prompt":"x"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Some(Ok(_)) = socket.next().await {}
+    })
+    .await
+    .expect("the old conversation's stream closed");
+}
+
+#[tokio::test]
+async fn a_chat_planning_session_has_its_own_files_and_a_resume_replays_nothing() {
+    let w = world();
+    chat_workspace(&w).await;
+    let (status, body) = post(&w, "/api/workspaces/app/plans", r#"{"input":"plan the thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    let folder = w.ws.join("plans").join(format!("{id}.chat"));
+    eventually("the prompt came back", || !lines(&chat_out(&folder)).is_empty()).await;
+    assert!(lines(&chat_out(&folder))[0]["message"]["content"].as_str().unwrap().contains("plan the thing"));
+    assert!(args_log(&w).contains("\"Stop\""), "the plan settings carry the turn-end hook too");
+    let log = args_log(&w);
+    assert!(log.contains("permission_tool=mcp__workitem__permission\n"), "{log}");
+    let mcp = log.lines().find_map(|l| l.strip_prefix("mcp=")).expect("an --mcp-config file");
+    assert!(fs::read_to_string(mcp).unwrap().contains(&format!("/api/mcp/app/plans/{id}")), "plan sessions have an endpoint of their own");
+
+    let (status, _) = post(&w, &format!("/api/plans/app/{id}/chat/message"), r#"{"text":"quit"}"#).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    eventually("the pane is dead", || pane_dead(&w, &format!("wi-plan-{id}"))).await;
+    settle(&w).await;
+    assert!(fs::read_to_string(w.ws.join(format!("plans/{id}.md"))).unwrap().contains("status: ended"));
+    let before = lines(&chat_out(&folder)).len();
+    fs::write(w.ws.join(format!("plans/{id}.md")), fs::read_to_string(w.ws.join(format!("plans/{id}.md"))).unwrap().replace("agent_session: \n", "agent_session: 5555\n")).unwrap_or(());
+    let (status, body) = post(&w, &format!("/api/plans/app/{id}/resume"), "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the resumed session runs", || w.tmux.has(&format!("wi-plan-{id}"))).await;
+    let (status, _) = post(&w, &format!("/api/plans/app/{id}/chat/message"), r#"{"text":"again"}"#).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    eventually("only the new message was added", || lines(&chat_out(&folder)).len() == before + 1).await;
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "one conversation, two files");
+}
+
+/// Whether a process whose arguments contain `text` runs.
+fn process_with(text: &str) -> bool {
+    std::process::Command::new("pgrep").args(["-f", text]).output().is_ok_and(|o| o.status.success())
+}
+
+#[tokio::test]
+async fn a_killed_chat_session_leaves_no_agent_behind_to_answer_twice() {
+    let w = world();
+    chat_workspace(&w).await;
+    let (status, body) = post(&w, "/api/workspaces/app/plans", r#"{"input":"plan the thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+    let folder = w.ws.join("plans").join(format!("{id}.chat"));
+    eventually("the prompt came back", || !lines(&chat_out(&folder)).is_empty()).await;
+    let input = chat_out(&folder).to_string_lossy().replace(".out.jsonl", ".in.jsonl");
+    assert!(process_with(&input), "tail follows the input");
+
+    // Nothing in a chat pane reads its terminal, so the hangup alone does not end tail or the agent.
+    w.tmux.run(&["kill-session", "-t", &format!("=wi-plan-{id}")]);
+    eventually("tail and the agent are gone", || !process_with(&input)).await;
+    settle(&w).await;
+
+    // Else the resumed session's message reaches both agents, and both answer.
+    let (status, body) = post(&w, &format!("/api/plans/app/{id}/resume"), "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the resumed session runs", || w.tmux.has(&format!("wi-plan-{id}"))).await;
+    let before = lines(&chat_out(&folder)).len();
+    assert_eq!(post(&w, &format!("/api/plans/app/{id}/chat/message"), r#"{"text":"again"}"#).await.0, StatusCode::NO_CONTENT);
+    eventually("the message came back", || lines(&chat_out(&folder)).len() > before).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(lines(&chat_out(&folder)).len(), before + 1, "one agent answered");
+}
+
+#[tokio::test]
+async fn a_terminal_workspace_gets_no_chat_flags_and_no_chat_session() {
+    let w = world();
+    write_item(&w.ws, "T-51-term", "in_development", "");
+    let (status, _) = post(&w, "/api/workitems/app/T-51-term/session", r#"{"prompt":"hi"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    eventually("the agent ran", || args_log(&w).contains("argc=")).await;
+    assert!(!args_log(&w).contains("--input-format"));
+    assert!(!args_log(&w).contains("permission_tool"), "a terminal session prompts in its terminal");
+    let mcp = args_log(&w).lines().find_map(|l| l.strip_prefix("mcp=").map(String::from)).expect("an --mcp-config file");
+    assert!(!fs::read_to_string(mcp).unwrap().contains("chat=true"));
+    let (status, _) = post(&w, "/api/workitems/app/T-51-term/chat/message", r#"{"text":"x"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a terminal session is no chat");
+    assert!(!w.ws.join("T-51-term/chat").exists());
+}
+
+/// A `tools/call` of `permission` at `uri`, as Claude's `--permission-prompt-tool` makes it; resolves
+/// to the tool's text once the call returns.
+fn ask_permission(w: &World, uri: &str, arguments: serde_json::Value) -> tokio::task::JoinHandle<(String, bool)> {
+    let (state, token, uri) = (w.state.clone(), w.token.clone(), uri.to_string());
+    tokio::spawn(async move {
+        let request = Request::post(uri)
+            .header(header::HOST, format!("127.0.0.1:{}", state.port))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::from(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "permission", "arguments": arguments } }).to_string()))
+            .unwrap();
+        let response = router(state).oneshot(request).await.unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        (reply["result"]["content"][0]["text"].as_str().unwrap().to_string(), reply["result"]["isError"].as_bool().unwrap())
+    })
+}
+
+/// The ids of the requests that wait on `key`, once there are `n`.
+async fn waiting_requests(w: &World, key: &str, n: usize) -> Vec<String> {
+    eventually("the requests are pending", || workitem_ui::permissions::requests(&w.state, key).len() == n).await;
+    let list = serde_json::to_value(workitem_ui::permissions::requests(&w.state, key)).unwrap();
+    list.as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_permission_request_blocks_the_item_until_the_human_answers() {
+    let w = world();
+    write_item(&w.ws, "T-90-perm", "in_development", "");
+    let call = ask_permission(&w, "/api/mcp/app/T-90-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "cargo test\n--all" }, "tool_use_id": "tu_1" }));
+    eventually("the item is blocked on the request", || status_of(&w, "T-90-perm") == "blocked: permission: Bash cargo test --all").await;
+    assert!(state(&w, "items").await.contains(r#""permission_pending":true"#));
+    let ids = waiting_requests(&w, "app/T-90-perm", 1).await;
+    assert!(!call.is_finished(), "the call stays open");
+
+    let uri = "/api/workitems/app/T-90-perm/chat/permission";
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"maybe"}}"#, ids[0])).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(post(&w, uri, r#"{"id":"nope","behavior":"allow"}"#).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(&w, "/api/workitems/app/none/chat/permission", r#"{"id":"x","behavior":"allow"}"#).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"allow"}}"#, ids[0])).await.0, StatusCode::NO_CONTENT);
+    let (text, error) = call.await.unwrap();
+    assert!(!error);
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result, serde_json::json!({ "behavior": "allow", "updatedInput": { "command": "cargo test\n--all" } }));
+    eventually("the block is lifted", || ["working", "ok"].contains(&status_of(&w, "T-90-perm").as_str())).await; // `ok` once the dispatcher finds no session
+    assert!(state(&w, "items").await.contains(r#""permission_pending":false"#));
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"allow"}}"#, ids[0])).await.0, StatusCode::NOT_FOUND, "an answered request is gone");
+}
+
+#[tokio::test]
+async fn permission_answers_carry_a_denial_message_or_the_chosen_answers_and_the_block_lifts_after_the_last() {
+    let w = world();
+    write_item(&w.ws, "T-91-perm", "in_development", "");
+    let uri = "/api/workitems/app/T-91-perm/chat/permission";
+    let first = ask_permission(&w, "/api/mcp/app/T-91-perm?chat=true", serde_json::json!({ "tool_name": "Write", "input": { "file_path": "a" } }));
+    let second = ask_permission(&w, "/api/mcp/app/T-91-perm?chat=true", serde_json::json!({ "tool_name": "AskUserQuestion", "input": { "questions": [{ "question": "Which?" }] } }));
+    let ids = waiting_requests(&w, "app/T-91-perm", 2).await;
+    let requests = serde_json::to_value(workitem_ui::permissions::requests(&w.state, "app/T-91-perm")).unwrap();
+    let of = |tool: &str| ids[requests.as_array().unwrap().iter().position(|r| r["tool_name"] == tool).unwrap()].clone();
+
+    let body = format!(r#"{{"id":"{}","behavior":"allow","answers":{{"Which?":"A"}}}}"#, of("AskUserQuestion"));
+    assert_eq!(post(&w, uri, &body).await.0, StatusCode::NO_CONTENT);
+    let (text, _) = second.await.unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result["updatedInput"], serde_json::json!({ "questions": [{ "question": "Which?" }], "answers": { "Which?": "A" } }));
+    assert!(status_of(&w, "T-91-perm").starts_with("blocked: permission: "), "one request is still pending");
+
+    let body = format!(r#"{{"id":"{}","behavior":"deny","message":"not in this repo"}}"#, of("Write"));
+    assert_eq!(post(&w, uri, &body).await.0, StatusCode::NO_CONTENT);
+    let (text, _) = first.await.unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), serde_json::json!({ "behavior": "deny", "message": "not in this repo" }));
+    eventually("the block is lifted", || ["working", "ok"].contains(&status_of(&w, "T-91-perm").as_str())).await; // `ok` once the dispatcher finds no session
+}
+
+#[tokio::test]
+async fn a_request_whose_client_went_away_does_not_keep_the_item_blocked() {
+    let w = world();
+    write_item(&w.ws, "T-92-perm", "in_development", "");
+    let call = ask_permission(&w, "/api/mcp/app/T-92-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
+    waiting_requests(&w, "app/T-92-perm", 1).await;
+    call.abort();
+    eventually("the request is dropped and the block lifted", || workitem_ui::permissions::requests(&w.state, "app/T-92-perm").is_empty() && ["working", "ok"].contains(&status_of(&w, "T-92-perm").as_str())).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_request_lifts_the_block_and_the_earlier_status_comes_back() {
+    let w = world();
+    write_item(&w.ws, "T-94-perm", "in_development", "");
+    fs::write(w.ws.join("T-94-perm/workitem.md"), fs::read_to_string(w.ws.join("T-94-perm/workitem.md")).unwrap().replace("agent_status: ok", "agent_status: waiting: CI")).unwrap();
+    let call = ask_permission(&w, "/api/mcp/app/T-94-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "gh run watch" } }));
+    waiting_requests(&w, "app/T-94-perm", 1).await;
+    assert_eq!(status_of(&w, "T-94-perm"), "blocked: permission: Bash gh run watch");
+    let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2 } });
+    assert_eq!(mcp_at(&w, "/api/mcp/app/T-94-perm?chat=true", cancel).await.0, StatusCode::ACCEPTED);
+    assert_eq!(waiting_requests(&w, "app/T-94-perm", 1).await.len(), 1, "another call's id cancels nothing");
+    let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } });
+    assert_eq!(mcp_at(&w, "/api/mcp/app/T-94-perm?chat=true", cancel).await.0, StatusCode::ACCEPTED);
+    let (_, error) = call.await.unwrap();
+    assert!(error, "the cancelled call ends");
+    assert!(workitem_ui::permissions::requests(&w.state, "app/T-94-perm").is_empty());
+    assert_eq!(status_of(&w, "T-94-perm"), "waiting: CI", "the status the request replaced");
+}
+
+#[tokio::test]
+async fn while_requests_remain_the_status_names_one_that_waits() {
+    let w = world();
+    write_item(&w.ws, "T-95-perm", "in_development", "");
+    let first = ask_permission(&w, "/api/mcp/app/T-95-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "rm x" } }));
+    waiting_requests(&w, "app/T-95-perm", 1).await;
+    let second = ask_permission(&w, "/api/mcp/app/T-95-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
+    let ids = waiting_requests(&w, "app/T-95-perm", 2).await;
+    assert_eq!(status_of(&w, "T-95-perm"), "blocked: permission: Bash ls");
+    let uri = "/api/workitems/app/T-95-perm/chat/permission";
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"allow"}}"#, ids[1])).await.0, StatusCode::NO_CONTENT);
+    second.await.unwrap();
+    assert_eq!(status_of(&w, "T-95-perm"), "blocked: permission: Bash rm x");
+    assert_eq!(post(&w, uri, &format!(r#"{{"id":"{}","behavior":"allow"}}"#, ids[0])).await.0, StatusCode::NO_CONTENT);
+    first.await.unwrap();
+    assert_eq!(status_of(&w, "T-95-perm"), "ok", "the status before the first request");
+}
+
+#[tokio::test]
+async fn a_permission_block_without_its_request_is_reaped() {
+    let w = world();
+    write_item(&w.ws, "T-96-perm", "ready_for_development", "");
+    fs::write(w.ws.join("T-96-perm/workitem.md"), fs::read_to_string(w.ws.join("T-96-perm/workitem.md")).unwrap().replace("agent_status: ok", "agent_status: blocked: permission: Bash ls")).unwrap();
+    settle(&w).await;
+    assert_eq!(status_of(&w, "T-96-perm"), "ok", "the backend restarted while it waited, and no session is left");
+}
+
+#[tokio::test]
+async fn only_chat_sessions_get_the_permission_tool() {
+    let w = world();
+    write_item(&w.ws, "T-93-perm", "in_development", "");
+    let names = |reply: serde_json::Value| -> Vec<String> { reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect() };
+    let list = serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+    let (_, reply) = mcp(&w, "T-93-perm", list.clone()).await;
+    assert!(!names(reply).contains(&"permission".to_string()));
+    let (_, reply) = mcp(&w, "T-93-perm?chat=true", list).await;
+    assert_eq!(names(reply).last().map(String::as_str), Some("permission"));
+    let (text, error) = tool(&w, "T-93-perm", "permission", serde_json::json!({ "tool_name": "Bash", "input": {} })).await;
+    assert!(error && text.contains("only for chat sessions"), "{text}");
+    assert!(workitem_ui::permissions::requests(&w.state, "app/T-93-perm").is_empty());
+}
+
+#[tokio::test]
+async fn a_planning_session_has_its_own_permission_endpoint_and_waits_while_it_is_asked() {
+    let w = world();
+    let id = "abc123";
+    let record = w.ws.join(format!("plans/{id}.md"));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(&record, "---\ntopic: t\nsummary: \nstatus: working\nagent: claude\n---\n\n## Plan\n").unwrap();
+    let status = || fs::read_to_string(&record).unwrap().lines().find_map(|l| l.strip_prefix("status: ")).unwrap().to_string();
+    let call = ask_permission(&w, &format!("/api/mcp/app/plans/{id}"), serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
+    eventually("the plan waits", || status() == "waiting").await;
+    let ids = waiting_requests(&w, &format!("app/plan/{id}"), 1).await;
+    let (status_code, _) = post(&w, &format!("/api/plans/app/{id}/chat/permission"), r#"{"id":"nope","behavior":"allow"}"#).await;
+    assert_eq!(status_code, StatusCode::NOT_FOUND);
+    assert_eq!(post(&w, &format!("/api/plans/app/{id}/chat/permission"), &format!(r#"{{"id":"{}","behavior":"deny"}}"#, ids[0])).await.0, StatusCode::NO_CONTENT);
+    let (text, _) = call.await.unwrap();
+    assert!(text.contains(r#""behavior":"deny""#), "{text}");
+    eventually("the plan works again", || status() == "working").await;
+
+    let (_, reply) = mcp_at(&w, &format!("/api/mcp/app/plans/{id}"), serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).await;
+    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 1, "a plan gets only permission");
+    let (status_code, _) = mcp_at(&w, "/api/mcp/app/plans/ffffff", serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" })).await;
+    assert_eq!(status_code, StatusCode::NOT_FOUND);
+    assert_eq!(post(&w, "/api/plans/app/ffffff/chat/permission", r#"{"id":"x","behavior":"allow"}"#).await.0, StatusCode::NOT_FOUND);
+}
+
+fn clear_args_log(w: &World) {
+    for entry in fs::read_dir(w.dir.path().join("logs")).unwrap().flatten() {
+        fs::remove_file(entry.path()).unwrap();
+    }
+}
+
+fn chat_tag(w: &World, session: &str) -> String {
+    let tag = std::process::Command::new("tmux").args(["-L", &w.tmux.0, "show-options", "-v", "-t", &format!("={session}:"), "@workitem_chat"]).output().unwrap();
+    String::from_utf8_lossy(&tag.stdout).trim().to_string()
+}
+
+#[tokio::test]
+async fn a_session_moves_between_chat_and_terminal_as_one_run() {
+    let w = world();
+    let dir = "T-60-switch";
+    let session = format!("wi-{dir}");
+    let switch = format!("/api/workitems/app/{dir}/switch");
+    write_item(&w.ws, dir, "ready_for_development", "");
+    chat_workspace(&w).await;
+    let (status, _) = post(&w, &switch, r#"{"to":"terminal"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "no session yet");
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the chat started", || !chat_tag(&w, &session).is_empty()).await;
+    let id = chat_tag(&w, &session);
+    eventually("the agent ran", || args_log(&w).contains("argc=")).await;
+    assert!(state(&w, "items").await.contains(r#""switch_to":"terminal""#));
+    let (status, body) = post(&w, &switch, r#"{"to":"chat"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("already runs as a chat"), "{body}");
+    let (status, body) = post(&w, &switch, r#"{"to":"terminal"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("transcript"), "Claude has written none yet: {body}");
+
+    let projects = w.state.claude_projects.clone().unwrap();
+    fs::create_dir_all(projects.join("p")).unwrap();
+    fs::write(projects.join(format!("p/{id}.jsonl")), "").unwrap();
+    set_status(&w.ws, dir, "blocked: asking permission");
+    clear_args_log(&w);
+    let (status, body) = post(&w, &switch, r#"{"to":"terminal"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the terminal agent ran", || args_log(&w).contains("argc=")).await;
+    let log = args_log(&w);
+    assert!(log.contains(&format!("resume={id}")) && !log.contains("flag=-p") && !log.contains("session_id="), "{log}");
+    assert_eq!(chat_tag(&w, &session), "", "a terminal session carries no chat id");
+    assert_eq!(field(&w.ws, dir, "agent_status"), "working");
+    let items = state(&w, "items").await;
+    assert!(items.contains(r#""chat":false"#) && items.contains(r#""switch_to":"chat""#), "{items}");
+    let out = fs::read_to_string(chat_out(&w.ws.join(dir).join(".chat"))).unwrap();
+    assert!(out.trim_end().ends_with(r#"{"type":"workload_switch","to":"terminal"}"#), "{out}");
+    let runs = fs::read_to_string(w.ws.join(dir).join("runs.jsonl")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "the same run continues: {runs}");
+    let (status, body) = post(&w, &switch, r#"{"to":"terminal"}"#).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    clear_args_log(&w);
+    let (status, body) = post(&w, &switch, r#"{"to":"chat"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("the headless agent ran", || args_log(&w).contains("argc=")).await;
+    let log = args_log(&w);
+    assert!(log.contains(&format!("resume={id}")) && log.contains("flag=-p") && log.contains("flag=--input-format"), "{log}");
+    assert_eq!(chat_tag(&w, &session), id, "same conversation, same files");
+    assert_eq!(field(&w.ws, dir, "agent_status"), "blocked: waiting for input");
+    let out = fs::read_to_string(chat_out(&w.ws.join(dir).join(".chat"))).unwrap();
+    assert!(out.contains(r#"{"type":"workload_switch","to":"chat"}"#) && out.trim_end().ends_with(r#"{"type":"session_start"}"#), "{out}");
+    assert_eq!(fs::read_to_string(w.ws.join(dir).join("runs.jsonl")).unwrap().lines().count(), 1);
+
+    // A session whose agent has ended offers no switch: the switch would refuse it.
+    post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"quit"}"#).await;
+    eventually("the pane is dead", || pane_dead(&w, &session)).await;
+    let items = state(&w, "items").await;
+    assert!(!items.contains(r#""switch_to":""#), "{items}");
 }

@@ -16,6 +16,9 @@ pub struct Session {
     pub waiting: bool,
     /// The session id of the Claude item run it holds: its `@workitem_run` option, else empty.
     pub run: String,
+    /// The conversation id of the chat session it holds: its `@workitem_chat` option, else empty
+    /// (decision 106).
+    pub chat: String,
 }
 
 /// Session option `launch::start` sets to the workspace folder.
@@ -26,6 +29,9 @@ const WAITING_OPTION: &str = "@workitem_waiting";
 
 /// Session option `launch::spawn` sets to the session id of a Claude item run.
 pub const RUN_OPTION: &str = "@workitem_run";
+
+/// Session option `launch::start` sets to the conversation id of a chat session (decision 106).
+pub const CHAT_OPTION: &str = "@workitem_chat";
 
 pub fn command(socket: Option<&str>) -> Command {
     let mut command = Command::new("tmux");
@@ -38,7 +44,7 @@ pub fn command(socket: Option<&str>) -> Command {
 /// All tmux sessions; empty when no server is running.
 pub async fn sessions(socket: Option<&str>) -> Vec<Session> {
     let output = command(socket)
-        .args(["list-sessions", "-F", &format!("#{{session_name}}\t#{{{WORKSPACE_OPTION}}}\t#{{{WAITING_OPTION}}}\t#{{{RUN_OPTION}}}")])
+        .args(["list-sessions", "-F", &format!("#{{session_name}}\t#{{{WORKSPACE_OPTION}}}\t#{{{WAITING_OPTION}}}\t#{{{RUN_OPTION}}}\t#{{{CHAT_OPTION}}}")])
         .output()
         .await;
     let Ok(output) = output else {
@@ -50,14 +56,15 @@ pub async fn sessions(socket: Option<&str>) -> Vec<Session> {
     String::from_utf8_lossy(&output.stdout).lines().map(parse_session).collect()
 }
 
-/// One `list-sessions` line: name, workspace, waiting and run options (the options may be empty).
+/// One `list-sessions` line: name, workspace, waiting, run and chat options (the options may be empty).
 fn parse_session(line: &str) -> Session {
-    let mut fields = line.splitn(4, '\t');
+    let mut fields = line.splitn(5, '\t');
     let name = fields.next().unwrap_or_default().to_string();
     let workspace = fields.next().unwrap_or_default().into();
     let waiting = !fields.next().unwrap_or_default().is_empty();
     let run = fields.next().unwrap_or_default().to_string();
-    Session { name, workspace, waiting, run }
+    let chat = fields.next().unwrap_or_default().to_string();
+    Session { name, workspace, waiting, run, chat }
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -108,6 +115,26 @@ pub async fn dead_sessions(socket: Option<&str>) -> HashSet<String> {
         .collect()
 }
 
+/// The PID of the session's pane process. tmux makes it a process group leader, so it is also
+/// the group of everything the pane runs.
+pub async fn pane_pid(socket: Option<&str>, name: &str) -> Option<String> {
+    let output = command(socket).args(["display-message", "-p", "-t", &format!("={name}:"), "#{pane_pid}"]).output().await.ok()?;
+    let pid = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && pid.parse::<u32>().is_ok()).then_some(pid)
+}
+
+/// Waits until no process of process group `group` is left, or `limit` has passed.
+pub async fn wait_exited(group: &str, limit: std::time::Duration) {
+    let until = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < until {
+        let alive = Command::new("pgrep").args(["-g", group]).output().await.is_ok_and(|o| o.status.success());
+        if !alive {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 pub async fn kill(socket: Option<&str>, name: &str) {
     let _ = command(socket).args(["kill-session", "-t", &format!("={name}")]).output().await;
 }
@@ -124,6 +151,8 @@ mod tests {
         assert!(!s.waiting);
         let s = parse_session("wi-x\t/w/app\t\tabc");
         assert_eq!((s.waiting, s.run.as_str()), (false, "abc"));
+        let s = parse_session("wi-y\t/w/app\t\t\tc-1");
+        assert_eq!((s.run.as_str(), s.chat.as_str()), ("", "c-1"));
         let s = parse_session("other");
         assert_eq!((s.name.as_str(), s.workspace.as_os_str().is_empty(), s.waiting), ("other", true, false));
     }
