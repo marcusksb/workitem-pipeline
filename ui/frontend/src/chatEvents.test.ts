@@ -184,9 +184,19 @@ describe("applyLines", () => {
   ].map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
   const start = withSent(emptyChat, "typed by the human");
 
-  it("equals folding the lines one at a time", () => {
-    expect(applyLines(start, lines)).toEqual(lines.reduce(applyLine, start));
-    expect(applyLines(start, lines).turns).toHaveLength(5);
+  it("folds a batch into turns, results, requests and the session's state", () => {
+    const state = applyLines(start, lines);
+    expect(state.turns).toEqual([
+      { kind: "user", text: "hello" },
+      { kind: "assistant", text: "Looking" },
+      { kind: "tool", call: { id: "t1", name: "Bash", input: { command: "ls" }, result: { text: "a.txt", isError: false } } },
+      { kind: "tool", call: { id: "t2", name: "Read", input: { file_path: "/a" }, result: { text: "boom", isError: true } } },
+      { kind: "user", text: "typed by the human" },
+    ]);
+    expect(state.tools).toEqual({ t1: 2, t2: 3 });
+    expect(state.requests).toEqual([{ id: "r1", tool_name: "Bash", tool_use_id: "t3", input: {} }]);
+    expect(state).toMatchObject({ running: false, sent: [], model: "claude-opus-5-5" });
+    expect(applyLines(start, lines.slice(0, 7))).toMatchObject({ running: true, sent: [] });
   });
 
   it("leaves the input state alone and keeps the turns it did not touch", () => {
@@ -204,5 +214,17 @@ describe("applyLines", () => {
     const before = applyLines(emptyChat, lines.slice(0, 3));
     const ignored = ["not json", JSON.stringify({ type: "assistant", parent_tool_use_id: "t", message: { content: [{ type: "text", text: "sub" }] } }), JSON.stringify({ type: "unknown", message: {} })];
     expect(applyLines(before, ignored)).toBe(before);
+  });
+
+  it("returns the same state for lines that change nothing it shows", () => {
+    const idle = applyLines(emptyChat, [...lines.slice(0, 3), JSON.stringify({ type: "result" })]);
+    const noop = [
+      { type: "assistant", message: { content: [{ type: "thinking", thinking: "hmm" }] } },
+      { type: "user", message: { content: "   " } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "unknown", content: "x" }] } },
+      { type: "result" },
+      { type: "session_start" },
+    ].map((line) => JSON.stringify(line));
+    expect(applyLines(idle, noop)).toBe(idle);
   });
 });

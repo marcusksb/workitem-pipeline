@@ -113,7 +113,7 @@ export function Chat({ target }: { target: ChatTarget }) {
             key={index}
             turn={turn}
             first={index === 0}
-            running={running}
+            running={turn.kind === "user" ? false : running}
             answerable={index > lastUser && !state.requests.some((request) => turn.kind === "tool" && request.tool_use_id === turn.call.id)}
             onRun={onRun}
             onAnswer={onAnswer}
@@ -193,7 +193,7 @@ const TurnView = memo(function TurnView({
   return (
     <div className="max-w-[95%]">
       <div className={cn(prose, "[overflow-wrap:anywhere]")}>
-        <Markdown remarkPlugins={[remarkGfm]} components={chatLinks}>{turn.text}</Markdown>
+        <AssistantText text={turn.text} />
       </div>
       {commands.map((command, index) => (
         <div key={index} className="mt-1.5 flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
@@ -209,6 +209,15 @@ const TurnView = memo(function TurnView({
         </div>
       ))}
     </div>
+  );
+});
+
+/** Assistant markdown, parsed again only when its text changes, not when `running` flips. */
+const AssistantText = memo(function AssistantText({ text }: { text: string }) {
+  return (
+    <Markdown remarkPlugins={[remarkGfm]} components={chatLinks}>
+      {text}
+    </Markdown>
   );
 });
 
