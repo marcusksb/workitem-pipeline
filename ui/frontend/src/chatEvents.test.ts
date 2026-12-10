@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vitest";
+import { answerMessage, applyLine, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
+
+const fold = (...lines: unknown[]): ChatState => lines.reduce<ChatState>((state, line) => applyLine(state, typeof line === "string" ? line : JSON.stringify(line)), emptyChat);
+const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
+const assistant = (...content: unknown[]) => ({ type: "assistant", message: { role: "assistant", content } });
+const toolUse = (id: string, name: string, input: unknown) => ({ type: "tool_use", id, name, input });
+const toolResult = (id: string, content: unknown, is_error?: boolean) => user([{ type: "tool_result", tool_use_id: id, content, is_error }]);
+
+describe("applyLine", () => {
+  it("turns a user message and a reply into turns, and a result ends the turn", () => {
+    const state = fold(user("hello"), assistant({ type: "text", text: "Hi **there**" }));
+    expect(state.turns).toEqual([
+      { kind: "user", text: "hello" },
+      { kind: "assistant", text: "Hi **there**" },
+    ]);
+    expect(state.running).toBe(true);
+    expect(fold(user("hello"), { type: "result", subtype: "success" }).running).toBe(false);
+  });
+
+  it("knows the model from the init line and follows the model of each reply", () => {
+    expect(fold(user("hello")).model).toBeUndefined();
+    const init = { type: "system", subtype: "init", model: "claude-opus-5-5" };
+    expect(fold(init).model).toBe("claude-opus-5-5");
+    const reply = { type: "assistant", message: { role: "assistant", model: "claude-sonnet-5-5", content: [] } };
+    expect(fold(init, reply).model).toBe("claude-sonnet-5-5");
+    expect(fold(init, { type: "system", subtype: "hook_response" }).model).toBe("claude-opus-5-5");
+    const error = { type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [] } };
+    expect(fold(init, error).model).toBe("claude-opus-5-5");
+  });
+
+  it("a session start ends a turn the last session left without a result", () => {
+    expect(fold(user("hello"), { type: "session_start" }).running).toBe(false);
+    expect(fold({ type: "session_start" }, user("hello")).running).toBe(true);
+  });
+
+  it("shows where the session moved to the terminal and back, and a turn the terminal cut off ends", () => {
+    const state = fold(user("go"), { type: "workload_switch", to: "terminal" }, { type: "workload_switch", to: "chat" }, { type: "session_start" });
+    expect(state.turns.slice(1)).toEqual([
+      { kind: "switch", to: "terminal" },
+      { kind: "switch", to: "chat" },
+    ]);
+    expect(state.running).toBe(false);
+  });
+
+  it("pairs a tool call with its result by id, whatever comes between", () => {
+    const state = fold(
+      user("go"),
+      assistant(toolUse("t1", "Bash", { command: "ls" }), toolUse("t2", "Read", { file_path: "/a" })),
+      toolResult("t2", [{ type: "text", text: "file a" }]),
+      toolResult("t1", "out", true),
+    );
+    const calls = state.turns.flatMap((turn) => (turn.kind === "tool" ? [turn.call] : []));
+    expect(calls.map((c) => [c.name, c.result])).toEqual([
+      ["Bash", { text: "out", isError: true }],
+      ["Read", { text: "file a", isError: false }],
+    ]);
+    expect(state.running).toBe(true);
+  });
+
+  it("is not a new turn when only a tool result arrives, and shows text blocks of a user message", () => {
+    const state = fold(assistant(toolUse("t1", "Bash", {})), toolResult("t1", "x"));
+    expect(state.turns).toHaveLength(1);
+    expect(state.running).toBe(false);
+    expect(fold(user([{ type: "text", text: "a" }, { type: "text", text: "b" }])).turns).toEqual([{ kind: "user", text: "a\nb" }]);
+  });
+
+  it("ignores thinking, subagent lines, unknown events, empty text and broken lines", () => {
+    const state = fold(
+      "not json",
+      "[1]",
+      "null",
+      { type: "system", subtype: "init" },
+      { ...assistant({ type: "text", text: "inner" }), parent_tool_use_id: "t9" },
+      assistant({ type: "thinking", thinking: "hmm" }, { type: "text", text: "  " }),
+      user("   "),
+      toolResult("missing", "x"),
+      { type: "stream_event" },
+    );
+    expect(state).toEqual(emptyChat);
+  });
+
+  it("hides what Claude Code adds as a user message, but a turn it starts runs", () => {
+    const state = fold(
+      { ...user("<command-message>monitor-pr</command-message>"), wakeup_source: "loop_wakeup" },
+      { ...user("<task-notification>...</task-notification>"), origin: { kind: "task-notification" } },
+      { ...user([{ type: "text", text: "Base directory for this skill: ..." }]), isSynthetic: true },
+    );
+    expect(state.turns).toEqual([]);
+    expect(state.running).toBe(true);
+  });
+
+  it("shows a sent message at once and drops it when Claude echoes it, whatever echo comes first", () => {
+    const apply = (state: ChatState, ...lines: unknown[]) => lines.reduce<ChatState>((next, line) => applyLine(next, JSON.stringify(line)), state);
+    const sent = withSent(withSent(emptyChat, "one"), "two");
+    expect(sent.sent).toEqual(["one", "two"]);
+    // A replayed history ending in a result does not hide that the agent has messages to answer.
+    const replayed = apply(sent, user("start"), { type: "result" });
+    expect(replayed.running).toBe(false);
+    expect(isBusy(replayed)).toBe(true);
+    const echoed = apply(replayed, user("other"), user("two"));
+    expect(echoed.sent).toEqual(["one"]);
+    expect(echoed.turns.map((turn) => turn.kind === "user" && turn.text)).toEqual(["start", "other", "two"]);
+    expect(isBusy(apply(sent, { type: "session_start" }))).toBe(false);
+  });
+
+  it("keeps the pending permission requests of the last frame", () => {
+    const request = { id: "r1", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "t1", asked_at: "now" };
+    const asked = fold({ type: "permission", requests: [request] });
+    expect(asked.requests).toEqual([request]);
+    expect(applyLine(asked, JSON.stringify({ type: "permission", requests: [] })).requests).toEqual([]);
+    expect(applyLine(asked, JSON.stringify({ type: "permission" })).requests).toEqual([]);
+    expect(fold({ type: "permission", requests: [{ ...request, input: null }] }).requests).toEqual([{ ...request, input: {} }]);
+  });
+});
+
+describe("questionsOf", () => {
+  it("reads the questions of an AskUserQuestion input", () => {
+    const input = { questions: [{ question: "Which?", header: "Pick", multiSelect: true, options: [{ label: "A", description: "first" }, { label: "B" }, { nope: 1 }] }, { header: "no question" }] };
+    expect(questionsOf(input)).toEqual([{ question: "Which?", header: "Pick", multiSelect: true, options: [{ label: "A", description: "first" }, { label: "B", description: "" }] }]);
+    expect(questionsOf({})).toEqual([]);
+  });
+
+  it("words the answers of a failed call as a message", () => {
+    expect(answerMessage({ "Which?": "A, B", "Go?": "Yes" })).toBe('My answers to your questions: "Which?"="A, B", "Go?"="Yes". Continue with these answers in mind.');
+  });
+});
+
+describe("bangCommands", () => {
+  it("finds `! cmd` lines, with a bullet or indentation, and joins continued ones", () => {
+    const text = ["Run this:", "", "! git status", "  - ! npm test \\", "    -- --run", "not ! a command", "!bad"].join("\n");
+    expect(bangCommands(text)).toEqual(["git status", "npm test -- --run"]);
+  });
+
+  it("finds none in plain text", () => {
+    expect(bangCommands("Hello!\nWow ! really")).toEqual([]);
+  });
+});
+
+describe("runRequest", () => {
+  it("asks Claude to run the command with Bash", () => {
+    expect(runRequest("ls -la")).toContain("Bash tool");
+    expect(runRequest("ls -la")).toContain("ls -la");
+  });
+});
+
+describe("inputKey", () => {
+  it("sends on Enter, keeps Shift+Enter a newline, and leaves composition and other keys alone", () => {
+    expect(inputKey({ key: "Enter", shiftKey: false })).toBe("send");
+    expect(inputKey({ key: "Enter", shiftKey: true })).toBe("newline");
+    expect(inputKey({ key: "Enter", shiftKey: false, isComposing: true })).toBe("other");
+    expect(inputKey({ key: "Enter", shiftKey: false, keyCode: 229 })).toBe("other");
+    expect(inputKey({ key: "a", shiftKey: false })).toBe("other");
+  });
+});
+
+describe("tool cards", () => {
+  const call = (name: string, input: Record<string, unknown>) => ({ id: "t", name, input });
+
+  it("summarizes a call on one line", () => {
+    expect(toolSummary(call("Bash", { command: "ls\nmore" }))).toBe("ls");
+    expect(toolSummary(call("Read", { file_path: "/a/b.ts", offset: 3 }))).toBe("/a/b.ts");
+    expect(toolSummary(call("Grep", { pattern: "foo" }))).toBe("foo");
+    expect(toolSummary(call("Other", { n: 1, q: "x" }))).toBe("x");
+    expect(toolSummary(call("Other", {}))).toBe("");
+  });
+
+  it("lists the removed and added lines of Edit and MultiEdit", () => {
+    expect(editsOf(call("Edit", { old_string: "a\nb", new_string: "c" }))).toEqual([
+      [
+        { sign: "-", text: "a" },
+        { sign: "-", text: "b" },
+        { sign: "+", text: "c" },
+      ],
+    ]);
+    expect(editsOf(call("MultiEdit", { edits: [{ old_string: "", new_string: "x" }, { old_string: "y", new_string: "" }] }))).toEqual([[{ sign: "+", text: "x" }], [{ sign: "-", text: "y" }]]);
+    expect(editsOf(call("Bash", {}))).toEqual([]);
+  });
+});

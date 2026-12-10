@@ -178,6 +178,7 @@ pub struct WorkspaceChange {
     #[serde(default, deserialize_with = "present")]
     agent: Option<Option<Agent>>,
     issue_tracker: Option<String>,
+    session_ui: Option<crate::config::SessionUi>,
     github_account: Option<String>,
     bkt_context: Option<String>,
 }
@@ -192,7 +193,7 @@ pub struct AgentChange {
     agent: Option<Agent>,
 }
 
-/// Sets the workspace's agent (decisions 39, 52, 56), issue tracker (62) and GitHub account (67),
+/// Sets the workspace's agent (decisions 39, 52, 56), issue tracker (62), session UI (106) and GitHub account (67),
 /// each only when given; an empty one (a `null` agent) clears it. Everything is checked before
 /// anything is written: a new GitHub account must be one gh is logged in to, and a new tracker
 /// must suit every board's `issue_project` and `issue_state`.
@@ -224,7 +225,7 @@ pub async fn update_workspace(
             return Err(bad(format!("these boards do not suit {tracker}; change their issue_project and issue_state first: {}", conflicts.join("; "))));
         }
     }
-    let change = crate::config::SettingsChange { agent: body.agent, issue_tracker: tracker, github_account: login, bkt_context: context };
+    let change = crate::config::SettingsChange { agent: body.agent, issue_tracker: tracker, session_ui: body.session_ui, github_account: login, bkt_context: context };
     let workspace = state.store.update(&name, change).map_err(bad)?.ok_or(ApiError::not_found("workspace"))?;
     // A fixed account starts the workspace again at once instead of on its next tick.
     let _ = crate::github::token(&state, &workspace).await;
@@ -346,12 +347,19 @@ pub struct Item {
     #[serde(flatten)]
     item: Workitem,
     session: bool,
+    /// The running session is a chat session (decision 106).
+    chat: bool,
+    /// The mode the session can be moved to (decision 109): `terminal` from a chat session, `chat`
+    /// from a terminal one of a Claude run in a chat workspace; `None` otherwise.
+    switch_to: Option<&'static str>,
     #[serde(flatten)]
     roles: Roles,
     /// Branch checked out in the item's worktree; `None` without a worktree.
     branch: Option<String>,
     /// Commits in the item's worktree that no remote has; `None` when it has no worktree.
     unpushed: Option<u32>,
+    /// A chat session of the item waits for the human to answer a permission request.
+    permission_pending: bool,
 }
 
 /// The worktrees git knows for each repo, keyed by repo.
@@ -375,7 +383,17 @@ async fn worktrees_of(repos: impl IntoIterator<Item = std::path::PathBuf>) -> Wo
     repos.into_iter().zip(lists).collect()
 }
 
-async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Session]) -> Vec<Item> {
+/// See `Item::switch_to`; `session` is live. The switch itself checks the run and its transcript.
+fn switch_to(workspace: &Workspace, session: Option<&tmux::Session>, chat: bool) -> Option<&'static str> {
+    let session = session?;
+    if chat {
+        Some("terminal")
+    } else {
+        (!session.run.is_empty() && crate::launch::headless(workspace, crate::config::AgentKind::Claude)).then_some("chat")
+    }
+}
+
+async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Session], dead: &HashSet<String>) -> Vec<Item> {
     let per_workspace = workspaces.iter().map(|workspace| {
         async move {
             let mut boards: HashMap<String, Option<Pipeline>> = HashMap::new();
@@ -383,17 +401,20 @@ async fn items(state: &AppState, workspaces: &[Workspace], sessions: &[tmux::Ses
                 .into_iter()
                 .map(|item| {
                     let board = boards.entry(item.board.clone()).or_insert_with(|| state.pipeline(workspace, &item.board).pipeline);
-                    let session = tmux::session_for(sessions, workspace, &item.dir).is_some();
+                    let found = tmux::session_for(sessions, workspace, &item.dir);
+                    let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty() && !dead.contains(&s.name)));
+                    let switch = switch_to(workspace, found.filter(|s| !dead.contains(&s.name)), chat);
                     let roles = roles_of(board.as_ref(), &item);
                     let repo = board.as_ref().and_then(|b| b.repo.clone());
-                    (item, session, roles, repo)
+                    (item, session, chat, switch, roles, repo)
                 })
                 .collect();
             let worktrees = worktrees_of(boards.values().flatten().filter_map(|b| b.repo.clone())).await;
             let worktrees = &worktrees;
-            futures_util::future::join_all(items.into_iter().map(|(item, session, roles, repo)| async move {
+            futures_util::future::join_all(items.into_iter().map(|(item, session, chat, switch_to, roles, repo)| async move {
                 let (branch, unpushed) = branch_of(repo.as_deref(), &item, worktrees).await;
-                Item { item, session, roles, branch, unpushed }
+                let permission_pending = crate::permissions::pending(state, &item.workspace, &item.dir);
+                Item { item, session, chat, switch_to, roles, branch, unpushed, permission_pending }
             }))
             .await
         }
@@ -435,13 +456,16 @@ pub async fn item(
 ) -> Result<Json<Detail>, ApiError> {
     let workspace = state.store.workspace(&workspace).ok_or(ApiError::not_found("workspace"))?;
     let (item, content) = workitem::read(&workspace, &dir).ok_or(ApiError::not_found("workitem"))?;
-    let sessions = tmux::sessions(state.tmux_socket.as_deref()).await;
-    let session = tmux::session_for(&sessions, &workspace, &dir).is_some();
+    let socket = state.tmux_socket.as_deref();
+    let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
+    let found = tmux::session_for(&sessions, &workspace, &dir);
+    let (session, chat) = (found.is_some(), found.is_some_and(|s| !s.chat.is_empty() && !dead.contains(&s.name)));
+    let switch_to = switch_to(&workspace, found.filter(|s| !dead.contains(&s.name)), chat);
     let board = state.pipeline(&workspace, &item.board).pipeline;
     let roles = roles_of(board.as_ref(), &item);
     let repo = board.and_then(|b| b.repo);
     let (branch, unpushed) = branch_of(repo.as_deref(), &item, &worktrees_of(repo.clone()).await).await;
-    Ok(Json(Detail { item: Item { item, session, roles, branch, unpushed }, content }))
+    Ok(Json(Detail { item: Item { permission_pending: crate::permissions::pending(&state, &item.workspace, &item.dir), item, session, chat, switch_to, roles, branch, unpushed }, content }))
 }
 
 /// The PR description and comments of a workitem, read live through `workitem-pr`.
@@ -513,7 +537,7 @@ pub async fn snapshot(State(state): State<Shared>) -> Json<Snapshot> {
     let socket = state.tmux_socket.as_deref();
     let (sessions, dead) = tokio::join!(tmux::sessions(socket), tmux::dead_sessions(socket));
     Json(Snapshot {
-        items: items(&state, &workspaces, &sessions).await,
+        items: items(&state, &workspaces, &sessions, &dead).await,
         workspaces: workspace_infos(&state, &workspaces),
         pipelines: boards(&state, &workspaces),
         sessions: agent_sessions(&workspaces, &sessions, &dead),

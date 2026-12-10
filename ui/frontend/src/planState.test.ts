@@ -12,6 +12,7 @@ const plan = (over: Partial<Plan>): Plan => ({
   created: 0,
   has_plan: false,
   live: true,
+  chat: false,
   ...over,
 });
 

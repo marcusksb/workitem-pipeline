@@ -46,6 +46,19 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(self.notify("ok", "permission_prompt"), "ok")
         self.assertEqual(self.notify("blocked: why", "permission_prompt"), "blocked: why")
 
+    def turn_end(self, status):
+        self.file.write_text(f"---\ntitle: t\nagent_status: {status}\n---\n")
+        stdin = json.dumps({"hook_event_name": "Stop"})
+        subprocess.run(["python3", str(NOTIFY), "--turn-end"], input=stdin, text=True, env=self.env, check=True)
+        return next(l for l in self.file.read_text().splitlines() if l.startswith("agent_status:")).removeprefix("agent_status: ")
+
+    def test_the_end_of_a_chat_turn_blocks_a_working_item_without_a_tmux_hint(self):
+        self.assertEqual(self.turn_end("working"), "blocked: waiting for input")
+
+    def test_the_end_of_a_chat_turn_leaves_waiting_ok_and_blocked_alone(self):
+        for status in ("waiting: CI on PR #1", "ok", "blocked: why"):
+            self.assertEqual(self.turn_end(status), status)
+
     def test_a_concurrent_write_is_kept(self):
         self.file.write_text("---\ntitle: t\nagent_status: working\n---\n")
         env = {**concurrent_write.env(self.tmp.name, self.file, "pr_state: open"), "WORKITEM": "T-1-a", "WORKITEM_FILE": str(self.file)}

@@ -7,6 +7,9 @@ alerts the browser. An agent that set `waiting: <what>` idles on purpose, so
 only a prompt that needs a human (permission, elicitation) blocks it. Does
 nothing outside such a session or when the agent set another status itself.
 Needs WORKITEM and WORKITEM_FILE in the env.
+`--turn-end` is the Stop hook of a chat session (headless Claude, no Notification hook):
+the end of a turn is the wait for input, so it applies the same rules as a notification
+that is no permission or elicitation prompt, and names no tmux session in the reason.
 In a planning session (WORKITEM_PLAN, the plan record) it sets the
 record's `status: working` to `waiting` instead.
 In a create session (WORKITEM_CREATE, its tmux session name) it sets the
@@ -64,10 +67,12 @@ name, file = os.environ.get("WORKITEM"), os.environ.get("WORKITEM_FILE")
 if not name or not file:
     sys.exit(0)
 
+# The turn-end value is also chat.rs::WAITING_FOR_INPUT and boardState.ts::WAITING_FOR_INPUT (decision 113); change all three together.
+turn_end = "--turn-end" in sys.argv[1:]
 try:
-    kind = json.load(sys.stdin).get("notification_type", "")
+    kind = "" if turn_end else json.load(sys.stdin).get("notification_type", "")
 except (ValueError, AttributeError):
     kind = ""
 needs_human = kind in ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
 replace_status(file, "agent_status", lambda s: s == "working" or (needs_human and s.startswith("waiting")),
-               f"blocked: waiting for input, tmux attach -t wi-{name}")
+               "blocked: waiting for input" if turn_end else f"blocked: waiting for input, tmux attach -t wi-{name}")

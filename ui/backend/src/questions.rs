@@ -15,7 +15,7 @@ use std::{
 
 use axum::{
     body::Bytes,
-    extract::{Path as UrlPath, State},
+    extract::{Path as UrlPath, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
@@ -23,7 +23,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{config::Workspace, tmux, workitem, AppState, Shared};
+use crate::{chat::Target, config::Workspace, permissions, plans, tmux, workitem, AppState, Shared};
 
 /// The block an asking item gets, so the parent's watcher notices it.
 pub const ASKING: &str = "blocked: asking parent: ";
@@ -69,13 +69,13 @@ fn save(workspace: &Workspace, dir: &str, questions: &[Question]) -> io::Result<
     fs::rename(tmp, path)
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     let output = std::process::Command::new("date").arg("+%F %T").output();
     output.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
 /// One line for the item's status: the question without line breaks, cut at 100 characters.
-fn summary(question: &str) -> String {
+pub(crate) fn summary(question: &str) -> String {
     let line = question.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(100) {
         Some((cut, _)) => format!("{}...", &line[..cut]),
@@ -83,22 +83,67 @@ fn summary(question: &str) -> String {
     }
 }
 
+#[derive(Deserialize)]
+pub struct Mode {
+    /// The session runs headless, so it gets the `permission` tool (decision 107).
+    #[serde(default)]
+    chat: bool,
+}
+
+/// Who calls an MCP endpoint.
+enum Caller<'a> {
+    Item { dir: &'a str, chat: bool },
+    /// A planning session: only the `permission` tool.
+    Plan(&'a str),
+}
+
+impl Caller<'_> {
+    fn target(&self) -> Target {
+        match self {
+            Caller::Item { dir, .. } => Target::Item(dir.to_string()),
+            Caller::Plan(id) => Target::Plan(id.to_string()),
+        }
+    }
+}
+
 /// The MCP endpoint of one item. Requests about an item that does not exist are 404 before any
 /// JSON-RPC, like the rest of `/api/workitems`.
-pub async fn mcp(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>, body: Bytes) -> Response {
+pub async fn mcp(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>, Query(mode): Query<Mode>, body: Bytes) -> Response {
     let Some(workspace) = state.store.workspace(&workspace) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if workitem::path(&workspace, &dir).is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
+    serve(&state, &workspace, Caller::Item { dir: &dir, chat: mode.chat }, body).await
+}
+
+/// The MCP endpoint of a chat planning session (decision 107).
+pub async fn plan_mcp(State(state): State<Shared>, UrlPath((workspace, id)): UrlPath<(String, String)>, body: Bytes) -> Response {
+    let Some(workspace) = state.store.workspace(&workspace) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if plans::record(&workspace, &id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    serve(&state, &workspace, Caller::Plan(&id), body).await
+}
+
+async fn serve(state: &AppState, workspace: &Workspace, caller: Caller<'_>, body: Bytes) -> Response {
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return Json(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "parse error" } })).into_response();
     };
-    let Some(id) = message.get("id").cloned() else {
-        return StatusCode::ACCEPTED.into_response(); // a notification, e.g. notifications/initialized
-    };
     let params = message.get("params").cloned().unwrap_or(Value::Null);
+    let Some(id) = message.get("id").cloned() else {
+        // A notification, e.g. notifications/initialized. A cancelled `permission` call keeps its
+        // HTTP request open, so only this notification ends it.
+        if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
+            if let Some(request) = params.get("requestId") {
+                permissions::cancel(state, &workspace.name, &caller.target(), request);
+            }
+        }
+        return StatusCode::ACCEPTED.into_response();
+    };
     let reply = match message.get("method").and_then(Value::as_str).unwrap_or_default() {
         "initialize" => Ok(json!({
             "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
@@ -107,11 +152,11 @@ pub async fn mcp(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath
             "instructions": "Questions between this workitem and its parent workitem. A child asks its parent with ask_parent instead of asking in the terminal; a parent answers its children with list_child_questions and answer_child.",
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools() })),
+        "tools/list" => Ok(json!({ "tools": tools(&caller) })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let (text, is_error) = match call(&state, &workspace, &dir, name, &args).await {
+            let (text, is_error) = match dispatch(state, workspace, &caller, name, &args, &id).await {
                 Ok(text) => (text, false),
                 Err(text) => (text, true),
             };
@@ -126,15 +171,37 @@ pub async fn mcp(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath
     Json(response).into_response()
 }
 
+async fn dispatch(state: &AppState, workspace: &Workspace, caller: &Caller<'_>, tool: &str, args: &Value, rpc_id: &Value) -> Result<String, String> {
+    match (caller, tool) {
+        (Caller::Item { chat: true, .. } | Caller::Plan(_), "permission") => permissions::request(state, workspace, &caller.target(), args, rpc_id).await,
+        (Caller::Item { .. }, "permission") => Err("permission is only for chat sessions".into()),
+        (Caller::Item { dir, .. }, _) => call(state, workspace, dir, tool, args).await,
+        (Caller::Plan(_), _) => Err(format!("unknown tool {tool}")),
+    }
+}
+
 /// No server-to-client stream.
 pub async fn mcp_stream() -> StatusCode {
     StatusCode::METHOD_NOT_ALLOWED
 }
 
-fn tools() -> Value {
+fn tools(caller: &Caller) -> Value {
+    let permission = json!({
+        "name": "permission",
+        "description": "Internal: Claude Code's permission prompt tool of a chat session, which asks the human to allow or deny a tool call and waits for the answer. Claude Code calls it itself; never call it directly.",
+        "inputSchema": { "type": "object", "properties": {
+            "tool_name": { "type": "string" },
+            "input": { "type": "object" },
+            "tool_use_id": { "type": "string" },
+        }, "required": ["tool_name", "input"] },
+    });
+    let permission = match caller {
+        Caller::Plan(_) => return json!([permission]),
+        Caller::Item { chat, .. } => (*chat).then_some(permission),
+    };
     let text = |description: &str| json!({ "type": "string", "description": description });
     let id = json!({ "type": "integer", "description": "The question's id." });
-    json!([
+    let mut list = json!([
         {
             "name": "ask_parent",
             "description": "Ask this workitem's parent workitem a question you would otherwise ask the human, and wait for the answer. Refused when the parent does not answer questions: then ask the human as usual. The item is blocked while it waits, which starts an agent on the parent; that agent answers, or asks the human first. Returns the answer, or, after a few minutes without one, the question's id for wait_for_answer.",
@@ -163,7 +230,9 @@ fn tools() -> Value {
                 "source": text("Where the answer comes from: `the human`, or the section, file or code it is settled in."),
             }, "required": ["child", "id", "answer", "source"] },
         },
-    ])
+    ]);
+    list.as_array_mut().expect("an array").extend(permission);
+    list
 }
 
 async fn call(state: &AppState, workspace: &Workspace, dir: &str, tool: &str, args: &Value) -> Result<String, String> {
