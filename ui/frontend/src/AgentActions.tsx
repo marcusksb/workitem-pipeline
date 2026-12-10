@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { isBlocked } from "./boardState";
+import { isBlocked, waitsForNextMessage } from "./boardState";
 import { resumable } from "./runStats";
 import { Item, Run } from "./types";
 import { useRun } from "./useRun";
@@ -48,7 +48,7 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
           Resume last session
         </Button>
       )}
-      {isBlocked(item) && (
+      {isBlocked(item) && !waitsForNextMessage(item) && (
         <Button disabled={busy} onClick={() => run("Clear blocked", () => api.clearBlocked(item))}>
           <IconUnlock />
           Clear blocked

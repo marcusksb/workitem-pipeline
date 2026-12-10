@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, showsBlockedBar, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
+import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, showsBlockedBar, waitsForNextMessage, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -542,5 +542,10 @@ describe("showsBlockedBar", () => {
   });
   it("shows nothing for an item that is not blocked", () => {
     expect(showsBlockedBar(item({ chat: true, agent_status: "working" }), "agent")).toBe(false);
+  });
+  it("waitsForNextMessage only for a chat's turn-end wait", () => {
+    expect(waitsForNextMessage(item({ chat: true, agent_status: turnEnd }))).toBe(true);
+    expect(waitsForNextMessage(item({ chat: false, agent_status: turnEnd }))).toBe(false);
+    expect(waitsForNextMessage(item({ chat: true, agent_status: "blocked: permission: Bash ls" }))).toBe(false);
   });
 });
