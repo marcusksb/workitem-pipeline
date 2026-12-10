@@ -27,7 +27,8 @@ use crate::{api::ApiError, config::Workspace, permissions, plans, tmux, workitem
 
 type Result<T> = std::result::Result<T, ApiError>;
 
-/// What the turn-end hook sets an item to between turns: idle until the human writes.
+/// What the turn-end hook sets an item to between turns: idle until the human writes. `workitem-notify --turn-end` and
+/// `boardState.ts::WAITING_FOR_INPUT` repeat it (decision 113); change all three together.
 pub const WAITING_FOR_INPUT: &str = "blocked: waiting for input";
 
 /// The folder of an item's chat files; a dot folder, so the Files tab leaves it out.

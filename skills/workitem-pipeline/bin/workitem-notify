@@ -67,6 +67,7 @@ name, file = os.environ.get("WORKITEM"), os.environ.get("WORKITEM_FILE")
 if not name or not file:
     sys.exit(0)
 
+# The turn-end value is also chat.rs::WAITING_FOR_INPUT and boardState.ts::WAITING_FOR_INPUT (decision 113); change all three together.
 turn_end = "--turn-end" in sys.argv[1:]
 try:
     kind = "" if turn_end else json.load(sys.stdin).get("notification_type", "")
