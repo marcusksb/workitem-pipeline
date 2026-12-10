@@ -95,51 +95,63 @@ function assistantMessage(draft: ChatState, message: Json) {
   }
 }
 
-function foldLine(draft: ChatState, line: string) {
+/** Folds one line into the draft; false when the line was ignored and changed nothing. */
+function foldLine(draft: ChatState, line: string): boolean {
   let event: unknown;
   try {
     event = JSON.parse(line);
   } catch {
-    return;
+    return false;
   }
-  if (!isObject(event)) return;
+  if (!isObject(event)) return false;
   if (event.type === "permission") {
+    // A request is never dropped (Claude waits for its answer); an input that is no object shows as empty.
     const requests = Array.isArray(event.requests) ? event.requests.filter(isObject).filter((r) => typeof r.id === "string").map((r) => ({ ...r, input: isObject(r.input) ? r.input : {} })) : [];
     draft.requests = requests as unknown as PermissionRequest[];
-    return;
+    return true;
   }
-  if (event.parent_tool_use_id) return;
+  // What a subagent says stays inside its tool call.
+  if (event.parent_tool_use_id) return false;
+  // Text Claude Code adds as a user message is not the human's: a loaded skill's instructions,
+  // the command a `/loop` wake-up runs, a background task's notification. A wake-up or a
+  // notification starts a turn, so it still counts as running.
   if (event.type === "user" && (event.isSynthetic || event.wakeup_source || event.origin)) {
     draft.running = true;
-    return;
+    return true;
   }
   if (event.type === "system" && event.subtype === "init" && typeof event.model === "string") {
     draft.model = event.model;
-    return;
+    return true;
   }
+  // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
   if (event.type === "result") {
     draft.running = false;
-    return;
+    return true;
   }
+  // A (re)started session begins with an empty input, so a message it had not read is gone.
   if (event.type === "session_start") {
     draft.running = false;
     draft.sent = [];
-    return;
+    return true;
   }
-  if (!isObject(event.message)) return;
+  if (!isObject(event.message)) return false;
   if (event.type === "user") userMessage(draft, event.message);
   else if (event.type === "assistant") {
     assistantMessage(draft, event.message);
     const model = event.message.model;
+    // Claude's own error replies carry the model `<synthetic>`.
     if (typeof model === "string" && model !== "<synthetic>") draft.model = model;
-  }
+  } else return false;
+  return true;
 }
 
-/** Folds lines of the output, or `permission` frames, into the chat: one copy of the state for the whole batch, never a change to `state`. */
+/** Folds lines of the output, or `permission` frames, into the chat: one copy of the state for the whole batch, never a change to `state`.
+ *  A batch that changes nothing returns `state` itself, so React skips the render. */
 export function applyLines(state: ChatState, lines: string[]): ChatState {
   const draft: ChatState = { ...state, turns: state.turns.slice(), tools: { ...state.tools } };
-  for (const line of lines) foldLine(draft, line);
-  return draft;
+  let changed = false;
+  for (const line of lines) changed = foldLine(draft, line) || changed;
+  return changed ? draft : state;
 }
 
 /** Folds one line of the output, or one `permission` frame, into the chat. */

@@ -212,7 +212,7 @@ const TurnView = memo(function TurnView({
   );
 });
 
-const pre ="max-h-72 overflow-auto rounded bg-muted px-2 py-1.5 font-mono text-[12.5px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]";
+const pre = "max-h-72 overflow-auto rounded bg-muted px-2 py-1.5 font-mono text-[12.5px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 /** A tool call: one line when closed, its input and result when open. */
 function ToolCard({ call }: { call: ToolCall }) {

@@ -199,4 +199,10 @@ describe("applyLines", () => {
     expect(after.turns[2]).not.toBe(before.turns[2]);
     expect(after.turns[2]).toMatchObject({ call: { result: { text: "a.txt", isError: false } } });
   });
+
+  it("returns the same state for a batch it ignores", () => {
+    const before = applyLines(emptyChat, lines.slice(0, 3));
+    const ignored = ["not json", JSON.stringify({ type: "assistant", parent_tool_use_id: "t", message: { content: [{ type: "text", text: "sub" }] } }), JSON.stringify({ type: "unknown", message: {} })];
+    expect(applyLines(before, ignored)).toBe(before);
+  });
 });
