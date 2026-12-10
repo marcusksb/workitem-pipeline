@@ -151,6 +151,12 @@ export function questionsOf(input: Json): Question[] {
   });
 }
 
+/** The message that answers an `AskUserQuestion` whose call failed (it timed out): the answers as Claude's own result words them. */
+export const answerMessage = (answers: Record<string, string>) =>
+  `My answers to your questions: ${Object.entries(answers)
+    .map(([question, answer]) => `"${question}"="${answer}"`)
+    .join(", ")}. Continue with these answers in mind.`;
+
 /** The commands Claude asks the user to run with `! cmd`, found with the terminal's rule. A command continued over lines ends with `\`. */
 export function bangCommands(text: string): string[] {
   const commands: string[] = [];

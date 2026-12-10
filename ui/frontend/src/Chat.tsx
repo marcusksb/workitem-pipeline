@@ -3,7 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
-import { applyLine, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLine, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
 import { IconArrowUp, IconStop } from "./icons";
 import { ErrorText, prose } from "./parts";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ export function Chat({ target }: { target: ChatTarget }) {
   const stuck = useRef(true);
   const key = JSON.stringify(target);
   const running = isBusy(state);
+  const lastUser = state.turns.map((turn) => turn.kind).lastIndexOf("user");
 
   useEffect(() => {
     let socket: WebSocket | undefined;
@@ -103,7 +104,15 @@ export function Chat({ target }: { target: ChatTarget }) {
         }}
       >
         {state.turns.map((turn, index) => (
-          <TurnView key={index} turn={turn} first={index === 0} running={running} onRun={(command) => void send(runRequest(command))} />
+          <TurnView
+            key={index}
+            turn={turn}
+            first={index === 0}
+            running={running}
+            answerable={index > lastUser && !state.requests.some((request) => turn.kind === "tool" && request.tool_use_id === turn.call.id)}
+            onRun={(command) => void send(runRequest(command))}
+            onAnswer={(answers) => void send(answerMessage(answers))}
+          />
         ))}
         {state.sent.map((text, index) => (
           <UserBubble key={index} text={text} pending />
@@ -138,7 +147,22 @@ function UserBubble({ text, pending }: { text: string; pending?: boolean }) {
   );
 }
 
-function TurnView({ turn, first, running, onRun }: { turn: Turn; first: boolean; running: boolean; onRun: (command: string) => void }) {
+function TurnView({
+  turn,
+  first,
+  running,
+  answerable,
+  onRun,
+  onAnswer,
+}: {
+  turn: Turn;
+  first: boolean;
+  running: boolean;
+  /** No message of the human follows it and no permission request waits for it: a failed question can still be answered. */
+  answerable: boolean;
+  onRun: (command: string) => void;
+  onAnswer: (answers: Record<string, string>) => void;
+}) {
   // The first message is the session's launch prompt (the stage instructions): long, and rarely read.
   if (turn.kind === "user" && first) {
     return (
@@ -152,7 +176,14 @@ function TurnView({ turn, first, running, onRun }: { turn: Turn; first: boolean;
     );
   }
   if (turn.kind === "user") return <UserBubble text={turn.text} />;
-  if (turn.kind === "tool") return <ToolCard call={turn.call} />;
+  if (turn.kind === "tool") {
+    const { call } = turn;
+    const questions = call.name === "AskUserQuestion" ? questionsOf(call.input) : [];
+    if (answerable && call.result?.isError && questions.length > 0) {
+      return <QuestionCard questions={questions} busy={running} note="The question timed out. Your answer goes to the agent as a message." onAnswer={onAnswer} />;
+    }
+    return <ToolCard call={call} />;
+  }
   const commands = bangCommands(turn.text);
   return (
     <div className="max-w-[95%]">
@@ -183,6 +214,7 @@ function ToolCard({ call }: { call: ToolCall }) {
   const edits = editsOf(call);
   const { input, result } = call;
   const command = typeof input.command === "string" ? input.command : undefined;
+  const questions = call.name === "AskUserQuestion" ? questionsOf(input) : [];
   return (
     <details className="group rounded-md border border-border bg-card text-[13px]">
       <summary className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 select-none">
@@ -202,6 +234,20 @@ function ToolCard({ call }: { call: ToolCall }) {
                 </div>
               ))}
             </pre>
+          ))
+        ) : questions.length > 0 ? (
+          questions.map((q) => (
+            <div key={q.question} className="grid gap-1">
+              <div className="font-medium">{q.question}</div>
+              <ul className="list-disc pl-5 text-muted-foreground">
+                {q.options.map((option) => (
+                  <li key={option.label}>
+                    <span className="text-foreground">{option.label}</span>
+                    {option.description && ` · ${option.description}`}
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))
         ) : call.name === "Read" ? (
           <div className="font-mono">
@@ -250,7 +296,20 @@ function RequestCard({ request, target, onError }: { request: PermissionRequest;
   );
 }
 
-function QuestionCard({ questions, busy, onAnswer, onSkip }: { questions: ReturnType<typeof questionsOf>; busy: boolean; onAnswer: (answers: Record<string, string>) => void; onSkip: () => void }) {
+/** The options of an `AskUserQuestion`: a pending request (Skip denies it), or a call that timed out (`note` says so; no Skip). */
+function QuestionCard({
+  questions,
+  busy,
+  note,
+  onAnswer,
+  onSkip,
+}: {
+  questions: ReturnType<typeof questionsOf>;
+  busy: boolean;
+  note?: string;
+  onAnswer: (answers: Record<string, string>) => void;
+  onSkip?: () => void;
+}) {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const toggle = (question: string, label: string, multi: boolean) =>
     setPicked((current) => {
@@ -261,6 +320,7 @@ function QuestionCard({ questions, busy, onAnswer, onSkip }: { questions: Return
   const complete = questions.every((q) => (picked[q.question] ?? []).length > 0);
   return (
     <div className="grid gap-3 rounded-md border border-primary/40 bg-card p-3 text-[14px]" data-testid="question-card">
+      {note && <div className="text-[13px] text-muted-foreground">{note}</div>}
       {questions.map((q) => (
         <div key={q.question} className="grid gap-1.5">
           {q.header && <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{q.header}</div>}
@@ -289,9 +349,11 @@ function QuestionCard({ questions, busy, onAnswer, onSkip }: { questions: Return
         <Button variant="primary" disabled={busy || !complete} onClick={() => onAnswer(Object.fromEntries(questions.map((q) => [q.question, (picked[q.question] ?? []).join(", ")])))}>
           Answer
         </Button>
-        <Button disabled={busy} onClick={onSkip}>
-          Skip
-        </Button>
+        {onSkip && (
+          <Button disabled={busy} onClick={onSkip}>
+            Skip
+          </Button>
+        )}
       </div>
     </div>
   );

@@ -922,6 +922,8 @@ test("a chat session shows the conversation, takes messages, answers permissions
       line({ type: "user", message: { role: "user", content: "start" } }),
       line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Hello **there**" }, { type: "tool_use", id: "t1", name: "Bash", input: { command: "echo hi" } }] } }),
       line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "hi" }] } }),
+      line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "q1", name: "AskUserQuestion", input: { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "warm" }, { label: "Blue" }] }] } }] } }),
+      line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "q1", is_error: true, content: "<tool_use_error>Error calling tool (AskUserQuestion): The operation timed out.</tool_use_error>" }] } }),
       line({ type: "result", subtype: "success" }),
     ].join("\n") + "\n",
   );
@@ -949,6 +951,14 @@ test("a chat session shows the conversation, takes messages, answers permissions
   await card.locator("summary").click();
   await expect(card.locator("pre").last()).toHaveText("hi");
 
+  // A question that timed out still shows its options, until the human writes again.
+  const question = panel.getByTestId("question-card");
+  await expect(question).toContainText("timed out");
+  await expect(question.getByRole("button", { name: /Red/ })).toContainText("warm");
+  await expect(question.getByRole("button", { name: "Answer" })).toBeDisabled();
+  await question.getByRole("button", { name: /Blue/ }).click();
+  await expect(question.getByRole("button", { name: "Answer" })).toBeEnabled();
+
   // An unsent draft survives switching tabs and items.
   await box.fill("draft");
   await page.getByRole("tab", { name: "Brief" }).click();
@@ -967,6 +977,9 @@ test("a chat session shows the conversation, takes messages, answers permissions
   await box.press("Enter");
   await expect(box).toHaveValue("");
   await expect(panel.getByText("Stub reply")).toBeVisible();
+  await expect(question).toHaveCount(0);
+  await panel.locator("summary", { hasText: "AskUserQuestion" }).click();
+  await expect(panel.locator("details", { hasText: "AskUserQuestion" })).toContainText("Blue");
   await expect(panel.getByRole("button", { name: "Stop" })).toBeVisible();
   expect(readFileSync(input, "utf8")).toContain("first\\nsecond");
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLine, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLine, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
 
 const fold = (...lines: unknown[]): ChatState => lines.reduce<ChatState>((state, line) => applyLine(state, typeof line === "string" ? line : JSON.stringify(line)), emptyChat);
 const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
@@ -110,6 +110,10 @@ describe("questionsOf", () => {
     const input = { questions: [{ question: "Which?", header: "Pick", multiSelect: true, options: [{ label: "A", description: "first" }, { label: "B" }, { nope: 1 }] }, { header: "no question" }] };
     expect(questionsOf(input)).toEqual([{ question: "Which?", header: "Pick", multiSelect: true, options: [{ label: "A", description: "first" }, { label: "B", description: "" }] }]);
     expect(questionsOf({})).toEqual([]);
+  });
+
+  it("words the answers of a failed call as a message", () => {
+    expect(answerMessage({ "Which?": "A, B", "Go?": "Yes" })).toBe('My answers to your questions: "Which?"="A, B", "Go?"="Yes". Continue with these answers in mind.');
   });
 });
 
