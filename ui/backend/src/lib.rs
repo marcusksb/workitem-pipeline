@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod api;
+pub mod artifacts;
 pub mod auth;
 pub mod bkt;
 pub mod chat;

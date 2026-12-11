@@ -22,6 +22,8 @@ const STUB: &str = r#"#!/bin/bash
 repo="$WORKITEM_REPO"
 file="$WORKITEM_FILE"
 { echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --resume ] && echo "resume=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; [ "${a[$i]}" = --permission-prompt-tool ] && echo "permission_tool=${a[$((i+1))]}"; done; for f in "$@"; do case "$f" in -*) echo "flag=$f" ;; esac; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
+# Artifact publishing session: writes the result file the prompt names, unless the item folder has `.stub-publish-crash` (exits) or `.stub-publish-trust` (shows the trust prompt).
+case " $* " in *" mcp__claude-artifacts__"*) [ -f .stub-publish-crash ] && exit 0; [ -f .stub-publish-trust ] && { echo ' Yes, I trust this folder'; sleep 60; exit 0; }; f=$(printf '%s\n' "${@: -1}" | sed -n 's/^Result file: //p'); printf '{"ok":true,"url":"https://claude.ai/artifact/x","slug":"s-1","version":"v-1"}' > "$f"; sleep 60; exit 0 ;; esac
 # Headless chat session: echoes every input line to stdout, as --replay-user-messages does, and ends on "quit".
 case " $* " in *" --input-format "*) while IFS= read -r line; do printf '%s\n' "$line"; case "$line" in *quit*) exit 0 ;; esac; done; exit 0 ;; esac
 [ -n "$WORKITEM" ] && echo "$PWD|$WORKITEM_REPO|$WORKITEM_WORKTREE" > "$LOGDIR/../cwd-$WORKITEM"
@@ -3282,10 +3284,50 @@ async fn only_chat_sessions_get_the_permission_tool() {
     let (_, reply) = mcp(&w, "T-93-perm", list.clone()).await;
     assert!(!names(reply).contains(&"permission".to_string()));
     let (_, reply) = mcp(&w, "T-93-perm?chat=true", list).await;
-    assert_eq!(names(reply).last().map(String::as_str), Some("permission"));
+    assert!(names(reply).ends_with(&["permission".to_string(), "publish_artifact".to_string()]));
     let (text, error) = tool(&w, "T-93-perm", "permission", serde_json::json!({ "tool_name": "Bash", "input": {} })).await;
     assert!(error && text.contains("only for chat sessions"), "{text}");
     assert!(workitem_ui::permissions::requests(&w.state, "app/T-93-perm").is_empty());
+}
+
+#[tokio::test]
+async fn a_chat_session_publishes_an_artifact_through_an_interactive_session() {
+    let w = world();
+    write_item(&w.ws, "T-94-art", "in_development", "");
+    let folder = w.ws.join("T-94-art");
+    fs::write(folder.join("page.html"), "<!DOCTYPE html>").unwrap();
+    let files = serde_json::json!({ "files": [{ "path": "page.html", "as": "index.html" }], "title": "Report" });
+
+    let (text, error) = tool(&w, "T-94-art", "publish_artifact", files.clone()).await;
+    assert!(error && text.contains("only for chat sessions"), "a terminal session has the artifact tools itself: {text}");
+
+    clear_args_log(&w);
+    let (text, error) = tool(&w, "T-94-art?chat=true", "publish_artifact", files.clone()).await;
+    assert!(!error, "{text}");
+    assert_eq!(text, "Published: https://claude.ai/artifact/x\nslug: s-1\nversion: v-1");
+    let args = args_log(&w);
+    assert!(args.contains("model=sonnet") && args.contains("flag=--disallowedTools") && args.contains("last=You publish files"), "{args}");
+    assert!(args.contains("index.html"), "the prompt names the served path: {args}");
+    assert!(!w.tmux.session_names().iter().any(|n| n.starts_with("wa-")), "the publishing session is gone");
+    assert!(!fs::read_dir(&folder).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".artifact-")), "its result file is gone");
+
+    let outside = serde_json::json!({ "files": [{ "path": "../T-94-art/../outside.html", "as": "index.html" }], "title": "x" });
+    fs::write(w.ws.join("outside.html"), "x").unwrap();
+    let (text, error) = tool(&w, "T-94-art?chat=true", "publish_artifact", outside).await;
+    assert!(error && text.contains("not a file in the workitem folder"), "{text}");
+    let (text, error) = tool(&w, "T-94-art?chat=true", "publish_artifact", serde_json::json!({ "files": [{ "path": "page.html", "as": "index.html" }] })).await;
+    assert!(error && text.contains("title is required"), "{text}");
+
+    fs::write(folder.join(".stub-publish-crash"), "").unwrap();
+    let (text, error) = tool(&w, "T-94-art?chat=true", "publish_artifact", files).await;
+    assert!(error && text.contains("ended without a result"), "{text}");
+    assert!(!w.tmux.session_names().iter().any(|n| n.starts_with("wa-")), "a crashed publishing session is gone too");
+
+    fs::remove_file(folder.join(".stub-publish-crash")).unwrap();
+    fs::write(folder.join(".stub-publish-trust"), "").unwrap();
+    let (text, error) = tool(&w, "T-94-art?chat=true", "publish_artifact", serde_json::json!({ "files": [{ "path": "page.html", "as": "index.html" }], "title": "Report" })).await;
+    assert!(error && text.contains("trust the workspace folder once") && text.contains(&w.ws.display().to_string()), "the trust prompt ends the call at once: {text}");
+    assert!(!w.tmux.session_names().iter().any(|n| n.starts_with("wa-")));
 }
 
 #[tokio::test]

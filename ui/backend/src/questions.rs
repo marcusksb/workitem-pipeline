@@ -23,7 +23,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{chat::Target, config::Workspace, permissions, plans, tmux, workitem, AppState, Shared};
+use crate::{artifacts, chat::Target, config::Workspace, permissions, plans, tmux, workitem, AppState, Shared};
 
 /// The block an asking item gets, so the parent's watcher notices it.
 pub const ASKING: &str = "blocked: asking parent: ";
@@ -175,6 +175,8 @@ async fn dispatch(state: &AppState, workspace: &Workspace, caller: &Caller<'_>, 
     match (caller, tool) {
         (Caller::Item { chat: true, .. } | Caller::Plan(_), "permission") => permissions::request(state, workspace, &caller.target(), args, rpc_id).await,
         (Caller::Item { .. }, "permission") => Err("permission is only for chat sessions".into()),
+        (Caller::Item { dir, chat: true }, "publish_artifact") => artifacts::publish(state, workspace, dir, args).await,
+        (Caller::Item { .. }, "publish_artifact") => Err("publish_artifact is only for chat sessions: use the claude-artifacts tools".into()),
         (Caller::Item { dir, .. }, _) => call(state, workspace, dir, tool, args).await,
         (Caller::Plan(_), _) => Err(format!("unknown tool {tool}")),
     }
@@ -195,11 +197,25 @@ fn tools(caller: &Caller) -> Value {
             "tool_use_id": { "type": "string" },
         }, "required": ["tool_name", "input"] },
     });
-    let permission = match caller {
-        Caller::Plan(_) => return json!([permission]),
-        Caller::Item { chat, .. } => (*chat).then_some(permission),
-    };
     let text = |description: &str| json!({ "type": "string", "description": description });
+    let publish = json!({
+        "name": "publish_artifact",
+        "description": "Publish files of this workitem's folder as a Claude artifact (a page on claude.ai, private to the user until they share it), or as a new version of one. This chat session has no claude-artifacts tools: use this instead whenever you would publish an artifact. Write the page into the workitem folder first (the folder of $WORKITEM_FILE); an index.html is required for a new artifact. Another Claude session reads and publishes the files, so it takes about half a minute. Returns the link, slug and version.",
+        "inputSchema": { "type": "object", "properties": {
+            "files": { "type": "array", "description": "The files to publish.", "items": { "type": "object", "properties": {
+                "path": text("The file, absolute or relative to the workitem folder; it must be inside that folder."),
+                "as": text("The path it is served at, e.g. index.html or css/site.css."),
+            }, "required": ["path", "as"] } },
+            "title": text("The browser-tab title. Required for a new artifact."),
+            "slug": text("To publish a new version of an artifact published before: its slug."),
+            "label": text("An optional short version label."),
+        }, "required": ["files"] },
+    });
+    let chat_tools = match caller {
+        Caller::Plan(_) => return json!([permission]),
+        Caller::Item { chat: true, .. } => vec![permission, publish],
+        Caller::Item { .. } => vec![],
+    };
     let id = json!({ "type": "integer", "description": "The question's id." });
     let mut list = json!([
         {
@@ -231,7 +247,7 @@ fn tools(caller: &Caller) -> Value {
             }, "required": ["child", "id", "answer", "source"] },
         },
     ]);
-    list.as_array_mut().expect("an array").extend(permission);
+    list.as_array_mut().expect("an array").extend(chat_tools);
     list
 }
 
