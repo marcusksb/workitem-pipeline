@@ -104,6 +104,16 @@ describe("applyLine", () => {
     expect(isBusy(apply(sent, { type: "session_start" }))).toBe(false);
   });
 
+  it("shows the first message of a start as sent until Claude echoes it", () => {
+    const start = [{ type: "session_start", queued: "do X" }, user("the launch prompt"), { type: "result" }];
+    const started = fold(...start);
+    expect(started.sent).toEqual(["do X"]);
+    expect(isBusy(started)).toBe(true);
+    const echoed = fold(...start, user("do X"));
+    expect(echoed.sent).toEqual([]);
+    expect(echoed.turns.map((turn) => turn.kind === "user" && turn.text)).toEqual(["the launch prompt", "do X"]);
+  });
+
   it("keeps the pending permission requests of the last frame", () => {
     const request = { id: "r1", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "t1", asked_at: "now" };
     const asked = fold({ type: "permission", requests: [request] });

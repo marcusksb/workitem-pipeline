@@ -177,6 +177,19 @@ test("approve at the gate from the gate bar", async ({ page }) => {
   await expect(gateColumn).not.toContainText("Approve me");
 });
 
+test("the Agent tab comes first and an item without a session offers a message to start one with", async ({ page }) => {
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Brief waiting");
+  await page.goto(`${base.split("#")[0]}#demo/T-2-gate/terminal`);
+  await expect(page.locator(".detail").getByRole("tab").first()).toHaveText("Agent");
+  // The tab row has an icon of the same name, so the composer is addressed by its form.
+  const composer = page.locator(".detail form");
+  const send = composer.getByRole("button", { name: "Start agent session", exact: true });
+  await expect(send).toBeDisabled();
+  await composer.getByRole("textbox", { name: "Message the agent to start a session…" }).fill("do the X thing");
+  await expect(send).toBeEnabled();
+});
+
 test("deep links and history navigate items and tabs", async ({ page }) => {
   await page.goto(base);
   await page.locator(".board").getByText("Demo blocked item").click();

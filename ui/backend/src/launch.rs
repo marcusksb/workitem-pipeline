@@ -54,9 +54,11 @@ impl Place<'_> {
 /// folder added so the agent can edit `workitem.md` (decision 46), and gets the worktree's path,
 /// existing or to create, in `WORKITEM_WORKTREE` (decision 80); on a board without a repo it
 /// starts in the item folder with the workspace and every board's repo added. A workspace session
-/// starts in the workspace folder with every board's repo added.
-pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: &str, model_override: Option<&str>) -> Result<(), String> {
-    launch(state, session, workspace, scope, Some(prompt), model_override, None).await
+/// starts in the workspace folder with every board's repo added. `message` is the human's first
+/// message (decision 119): it ends a terminal session's prompt, and a chat session sends it when
+/// the launch prompt's turn ends (`Chat::next`); either way it is in place before the agent starts.
+pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: &str, message: Option<&str>, model_override: Option<&str>) -> Result<(), String> {
+    launch(state, session, workspace, scope, Some(prompt), message, model_override, None).await
 }
 
 /// Continues the conversation of `record` (decision 100) as the item's session: Claude, in the
@@ -64,7 +66,7 @@ pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope
 /// prompt, since the human drives. The run is not appended again: its line is reopened, so the
 /// costs of the continued conversation stay on one line.
 pub async fn resume_item(state: &AppState, session: &str, workspace: &Workspace, place: &Place<'_>, record: &crate::runs::Record) -> Result<(), String> {
-    launch(state, session, workspace, Scope::Item(place), None, None, Some((record, headless(workspace, AgentKind::Claude)))).await
+    launch(state, session, workspace, Scope::Item(place), None, None, None, Some((record, headless(workspace, AgentKind::Claude)))).await
 }
 
 /// Moves the item's live session between the chat and the terminal (decision 109): the session
@@ -83,10 +85,11 @@ pub async fn switch_item(state: &AppState, session: &str, workspace: &Workspace,
         tmux::wait_exited(&group, std::time::Duration::from_secs(10)).await;
     }
     chat::mark_switch(&chat::item_dir(place.workspace, place.dir), &record.session_id, to_chat);
-    launch(state, session, workspace, Scope::Item(place), None, None, Some((record, to_chat))).await
+    launch(state, session, workspace, Scope::Item(place), None, None, None, Some((record, to_chat))).await
 }
 
-async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: Option<&str>, model_override: Option<&str>, resume: Option<(&crate::runs::Record, bool)>) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: Option<&str>, message: Option<&str>, model_override: Option<&str>, resume: Option<(&crate::runs::Record, bool)>) -> Result<(), String> {
     let (resume_chat, resume) = (resume.map(|(_, chat)| chat), resume.map(|(record, _)| record));
     let mut env = vec![format!("WORKITEM_WORKSPACE={}", workspace.dir.display())];
     let mut dirs: Vec<PathBuf> = vec![];
@@ -163,7 +166,11 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
         (Scope::Item(place), Some(id)) if chat_mode => Some(Chat { dir: chat::item_dir(place.workspace, place.dir), id: id.to_string() }),
         _ => None,
     };
-    start(state, session, workspace, &cwd, &env, &program, &args, prompt, tag, chat.as_ref()).await?;
+    let prompt = match (prompt, message) {
+        (Some(prompt), Some(message)) if chat.is_none() => Some(format!("{prompt}\nThe human's first message:\n{message}\n")),
+        _ => prompt.map(str::to_string),
+    };
+    start(state, session, workspace, &cwd, &env, &program, &args, prompt.as_deref(), message.filter(|_| chat.is_some()), tag, chat.as_ref()).await?;
     if let (Some(record), Scope::Item(place)) = (resume, &scope) {
         crate::runs::reopen(&place.workspace.join(place.dir), &record.session_id);
     }
@@ -399,7 +406,7 @@ pub async fn spawn_publisher(state: &AppState, session: &str, workspace: &Worksp
     let program = program(state, &agent)?;
     let allowed = format!("{PUBLISH_TOOLS},Edit(./{result})");
     let args: Vec<OsString> = ["--model", model, "--allowedTools", &allowed, "--disallowedTools", "Bash", "--"].map(OsString::from).into();
-    start(state, session, workspace, cwd, &[], &program, &args, Some(prompt), None, None).await
+    start(state, session, workspace, cwd, &[], &program, &args, Some(prompt), None, None, None).await
 }
 
 /// The agent conversation of a planning session: a new one, with the id the launcher picked for
@@ -448,7 +455,7 @@ pub async fn spawn_plan(state: &AppState, session: &str, workspace: &Workspace, 
         (Some(id), true) => Some(Chat { dir: chat::plan_dir(&workspace.dir, plan_id(record)), id: id.to_string() }),
         _ => None,
     };
-    start(state, session, workspace, &workspace.dir, &env, &program, &args, prompt, None, chat.as_ref()).await
+    start(state, session, workspace, &workspace.dir, &env, &program, &args, prompt, None, None, chat.as_ref()).await
 }
 
 /// The agent conversation's id when it is known at launch.
@@ -506,7 +513,7 @@ fn add_turn_end_hook(state: &AppState, settings: &mut serde_json::Value) {
 }
 
 /// An item session's `--settings`: the bundled `hooks.json`, and for a chat session the same
-/// inline with the turn-end hook added.
+/// inline with the turn-end and turn-start hooks added.
 fn item_settings(state: &AppState, chat: bool) -> Result<OsString, String> {
     let path = state.skills_dir.join("workitem-pipeline/hooks.json");
     if !chat {
@@ -515,6 +522,8 @@ fn item_settings(state: &AppState, chat: bool) -> Result<OsString, String> {
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut settings: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     add_turn_end_hook(state, &mut settings);
+    // The next turn (a message queued while a turn ran included, decision 119) works again.
+    settings["hooks"]["UserPromptSubmit"] = hook(state, "workitem-notify", " --turn-start");
     Ok(settings.to_string().into())
 }
 
@@ -545,13 +554,14 @@ fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// Runs `program` with `args` and then `prompt` as the last argument.
+/// Runs `program` with `args` and then `prompt` as the last argument; a chat session gets
+/// `prompt` and then `message` as its first input lines instead.
 /// tmux sends a command to its server as one message and refuses one over about 16 KB, so the
 /// prompt goes through a private file that `LAUNCH` reads, deletes and appends unchanged. The
 /// workspace's GitHub token (decision 67) goes the same way into `GH_TOKEN`, so it is never in
 /// an argv; a workspace whose account cannot be read starts nothing.
 #[allow(clippy::too_many_arguments)]
-async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, env: &[String], program: &OsString, args: &[OsString], prompt: Option<&str>, run: Option<&str>, chat: Option<&Chat>) -> Result<(), String> {
+async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, env: &[String], program: &OsString, args: &[OsString], prompt: Option<&str>, message: Option<&str>, run: Option<&str>, chat: Option<&Chat>) -> Result<(), String> {
     let token = crate::github::token(state, workspace).await?;
     let existing = tmux::sessions(state.tmux_socket.as_deref()).await;
     if let Some(other) = existing.iter().find(|s| s.name == session) {
@@ -572,7 +582,7 @@ async fn start(state: &AppState, session: &str, workspace: &Workspace, cwd: &Pat
     }
     // A chat session's prompt is the first line of its input file, not an argument.
     if let Some(chat) = chat {
-        chat.prepare(prompt)?;
+        chat.prepare(prompt, message)?;
     }
     let token_file = token.map(|t| write_private(session, "token", &t)).transpose()?;
     let file = match prompt.filter(|_| chat.is_none()).map(|text| write_private(session, "prompt", text)).transpose() {
@@ -1016,6 +1026,7 @@ mod tests {
         let chat: serde_json::Value = serde_json::from_str(&item_settings(&state, true).unwrap().to_string_lossy()).unwrap();
         assert!(chat["hooks"]["Notification"].is_array() && chat["permissions"]["allow"][0] == "mcp__workitem", "the item's own settings stay: {chat}");
         assert!(chat["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("workitem-notify' --turn-end"), "{chat}");
+        assert!(chat["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("workitem-notify' --turn-start"), "{chat}");
         let plan: serde_json::Value = serde_json::from_str(&plan_settings(&state, true)).unwrap();
         assert!(plan["hooks"]["Stop"].is_array() && plan["hooks"]["PreToolUse"].is_array(), "{plan}");
         assert!(serde_json::from_str::<serde_json::Value>(&plan_settings(&state, false)).unwrap()["hooks"]["Stop"].is_null());

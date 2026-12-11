@@ -10,6 +10,9 @@ Needs WORKITEM and WORKITEM_FILE in the env.
 `--turn-end` is the Stop hook of a chat session (headless Claude, no Notification hook):
 the end of a turn is the wait for input, so it applies the same rules as a notification
 that is no permission or elicitation prompt, and names no tmux session in the reason.
+An item chat session's first message (decision 119) waits in `.chat/<id>.next.jsonl`
+until then: `--turn-end` moves it into the input instead, and the item stays `working`.
+`--turn-start` is its UserPromptSubmit hook: it sets that status back to `working`.
 In a planning session (WORKITEM_PLAN, the plan record) it sets the
 record's `status: working` to `waiting` instead.
 In a create session (WORKITEM_CREATE, its tmux session name) it sets the
@@ -31,6 +34,23 @@ def unquote(value):
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         return value[1:-1]
     return value
+
+
+def send_next(file, session):
+    """Moves the message a chat start left for the end of the first turn into the input; true if it did."""
+    if not isinstance(session, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", session):
+        return False
+    chat = os.path.join(os.path.dirname(file), ".chat")
+    pending = os.path.join(chat, f"{session}.next.jsonl")
+    try:
+        with open(pending) as f:
+            text = f.read()
+        os.remove(pending)
+        with open(os.path.join(chat, f"{session}.in.jsonl"), "a") as f:
+            f.write(text)
+    except OSError:
+        return False
+    return bool(text)
 
 
 def replace_status(path, key, matches, new):
@@ -68,11 +88,22 @@ if not name or not file:
     sys.exit(0)
 
 # The turn-end value is also chat.rs::WAITING_FOR_INPUT and boardState.ts::WAITING_FOR_INPUT (decision 113); change all three together.
+WAITING_FOR_INPUT = "blocked: waiting for input"
+
+# A chat session's next turn starts (UserPromptSubmit): the item works again.
+if "--turn-start" in sys.argv[1:]:
+    replace_status(file, "agent_status", lambda s: s == WAITING_FOR_INPUT, "working")
+    sys.exit(0)
+
 turn_end = "--turn-end" in sys.argv[1:]
 try:
-    kind = "" if turn_end else json.load(sys.stdin).get("notification_type", "")
-except (ValueError, AttributeError):
-    kind = ""
+    hook = json.load(sys.stdin)
+except ValueError:
+    hook = None
+hook = hook if isinstance(hook, dict) else {}
+if turn_end and send_next(file, hook.get("session_id")):
+    sys.exit(0)
+kind = "" if turn_end else hook.get("notification_type", "")
 needs_human = kind in ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
 replace_status(file, "agent_status", lambda s: s == "working" or (needs_human and s.startswith("waiting")),
-               "blocked: waiting for input" if turn_end else f"blocked: waiting for input, tmux attach -t wi-{name}")
+               WAITING_FOR_INPUT if turn_end else f"{WAITING_FOR_INPUT}, tmux attach -t wi-{name}")

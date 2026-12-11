@@ -791,6 +791,71 @@ async fn a_manual_session_starts_in_any_stage_and_survives_the_dispatcher() {
 }
 
 #[tokio::test]
+async fn a_session_started_with_a_message_hands_it_to_the_agent() {
+    let w = world();
+    write_item(&w.ws, "T-16-msg", "analyze", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-16-msg/session", r#"{"message":"do the X thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let logs = w.dir.path().join("logs");
+    eventually("stub recorded the message in the session prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-16-msg") && t.contains("The human's first message:\ndo the X thing")))
+    })
+    .await;
+
+    // A blank message or an empty body starts a plain session.
+    write_item(&w.ws, "T-17-blank", "analyze", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-17-blank/session", r#"{"message":"  "}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("stub recorded a prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-17-blank")))
+    })
+    .await;
+    let blank = fs::read_dir(&logs).unwrap().filter_map(Result::ok).filter_map(|e| fs::read_to_string(e.path()).ok()).find(|t| t.contains("T-17-blank")).unwrap();
+    assert!(!blank.contains("first message"), "{blank}");
+    write_item(&w.ws, "T-18-empty", "analyze", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-18-empty/session", "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("stub recorded a prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-18-empty")))
+    })
+    .await;
+    let empty = fs::read_dir(&logs).unwrap().filter_map(Result::ok).filter_map(|e| fs::read_to_string(e.path()).ok()).find(|t| t.contains("T-18-empty")).unwrap();
+    assert!(!empty.contains("first message"), "{empty}");
+}
+
+#[tokio::test]
+async fn a_chat_session_started_with_a_message_takes_it_as_the_second_turn() {
+    let w = world();
+    let dir = "T-52-first";
+    write_item(&w.ws, dir, "ready_for_development", "");
+    chat_workspace(&w).await;
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"message":"do the X thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let folder = w.ws.join(dir).join(".chat");
+    let out = || chat_out(&folder);
+    eventually("the launch prompt's turn came back", || lines(&out()).len() == 1).await;
+    // The stub runs no hooks: the message waits for the turn-end hook, which Claude runs.
+    let name = out().file_name().unwrap().to_string_lossy().into_owned();
+    let id = name.strip_suffix(".out.jsonl").unwrap();
+    assert!(fs::read_to_string(folder.join(format!("{id}.next.jsonl"))).unwrap().contains("do the X thing"));
+    assert_eq!(lines(&out()).len(), 1, "not queued during the first turn");
+    let mut hook = std::process::Command::new(skills().join("workitem-pipeline/bin/workitem-notify"))
+        .arg("--turn-end")
+        .env("WORKITEM", dir)
+        .env("WORKITEM_FILE", w.ws.join(dir).join("workitem.md"))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut hook.stdin.take().unwrap(), format!(r#"{{"hook_event_name":"Stop","session_id":"{id}"}}"#).as_bytes()).unwrap();
+    assert!(hook.wait().unwrap().success());
+    eventually("both turns came back", || lines(&out()).len() == 2).await;
+    let all = lines(&out());
+    assert!(all[0]["message"]["content"].as_str().unwrap().contains("You are working on workitem T-52-first"), "{}", all[0]);
+    assert!(!all[0]["message"]["content"].as_str().unwrap().contains("do the X thing"), "the launch prompt stays the first turn");
+    assert_eq!(all[1]["message"]["content"], "do the X thing");
+}
+
+#[tokio::test]
 async fn discuss_brief_opens_a_session_on_the_brief() {
     let w = world();
     write_item(&w.ws, "T-14-talk", "ready_for_development", "");
@@ -2623,7 +2688,7 @@ async fn a_prompt_over_the_tmux_command_limit_reaches_the_agent_unchanged() {
     let project = w.state.store.workspace("app").unwrap();
     // tmux refuses commands over about 16 KB; the prompt must not be part of one.
     let prompt = format!("{}\n'quotes' \"and\" $(no expansion) `here`\n\n", "x".repeat(20_000));
-    workitem_ui::launch::spawn(&w.state, "wi-big", &project, workitem_ui::launch::Scope::Workspace, &prompt, None).await.unwrap();
+    workitem_ui::launch::spawn(&w.state, "wi-big", &project, workitem_ui::launch::Scope::Workspace, &prompt, None, None).await.unwrap();
     eventually("the agent ran", || !args_log(&w).is_empty()).await;
     let log = args_log(&w);
     let (args, _settings) = log.split_once("\nsettings=").unwrap();
