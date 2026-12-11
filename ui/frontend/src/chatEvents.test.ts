@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, typedCommand, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
 
 const fold = (...lines: unknown[]): ChatState => lines.reduce<ChatState>((state, line) => applyLine(state, typeof line === "string" ? line : JSON.stringify(line)), emptyChat);
 const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
@@ -141,6 +141,16 @@ describe("runRequest", () => {
   it("asks Claude to run the command with Bash", () => {
     expect(runRequest("ls -la")).toContain("Bash tool");
     expect(runRequest("ls -la")).toContain("ls -la");
+  });
+});
+
+describe("typedCommand", () => {
+  it("reads a whole message of `!cmd` or `! cmd` as the command", () => {
+    expect(typedCommand("!hoop login")).toBe("hoop login");
+    expect(typedCommand("! hoop login")).toBe("hoop login");
+  });
+  it("leaves every other message alone", () => {
+    for (const text of ["Hello!", "!", "! ", "Wow ! really", "!ls\nthen more", "please !ls"]) expect(typedCommand(text)).toBeNull();
   });
 });
 

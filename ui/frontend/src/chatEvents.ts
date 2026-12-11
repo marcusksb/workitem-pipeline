@@ -115,7 +115,7 @@ function foldLine(draft: ChatState, line: string) {
     draft.requests = requests as unknown as PermissionRequest[];
     return;
   }
-  if (event.type === "workload_switch") return withTurn(state, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
+  if (event.type === "workload_switch") return addTurn(draft, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
   // What a subagent says stays inside its tool call.
   if (event.parent_tool_use_id) return;
   // Text Claude Code adds as a user message is not the human's: a loaded skill's instructions,
@@ -212,6 +212,12 @@ export function bangCommands(text: string): string[] {
 
 /** The message that makes Claude run `command` through its Bash tool: a headless session has no `!` mode (decision 108). */
 export const runRequest = (command: string) => `Run this command with the Bash tool and show me the output:\n\n${command}`;
+
+/** The command of a message typed as `!cmd` or `! cmd` (one line): a headless session has no `!` mode, so the text would reach Claude as a chat message and nothing would run (decision 114). */
+export function typedCommand(text: string): string | null {
+  const match = /^!\s*(\S[^\n]*)$/.exec(text.trim());
+  return match ? match[1].trimEnd() : null;
+}
 
 /** What the input does with a key: Enter sends, Shift+Enter (and an IME composition) leaves it to the textarea.
  *  Safari reports the Enter that ends a composition with `isComposing` false but keyCode 229. */
