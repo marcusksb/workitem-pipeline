@@ -292,7 +292,7 @@ pub async fn fix(
     let fixer = launch::Fixer::parse(&kind).ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, format!("'{kind}' is not a fixer")))?;
     // A missing or unreadable skill is not a state that retrying fixes, like a handler's.
     let instructions = launch::instructions(&state, &workspace, &item.board, fixer.skill()).map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e))?;
-    let prompt = launch::fix_prompt(&place, &repo, &item.pr, fixer, &instructions);
+    let prompt = launch::fix_prompt(&state, &place, &repo, &item.pr, fixer, &instructions);
     launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Ok).await
 }
 
@@ -305,7 +305,7 @@ pub async fn start_session(
     let (workspace, path, item) = find(&state, &workspace, &dir)?;
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
-    let prompt = launch::session_prompt(&place);
+    let prompt = launch::session_prompt(&state, &place);
     launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Human).await
 }
 
@@ -427,7 +427,7 @@ pub async fn discuss_brief(
     let (workspace, path, item) = find(&state, &workspace, &dir)?;
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
-    let prompt = launch::brief_prompt(&place);
+    let prompt = launch::brief_prompt(&state, &place);
     launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Human).await
 }
 
