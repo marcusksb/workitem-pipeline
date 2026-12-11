@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, runRequest, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, requestedCommand, runRequest, typedCommand, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
 
 const fold = (...lines: unknown[]): ChatState => lines.reduce<ChatState>((state, line) => applyLine(state, typeof line === "string" ? line : JSON.stringify(line)), emptyChat);
 const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
@@ -141,6 +141,30 @@ describe("runRequest", () => {
   it("asks Claude to run the command with Bash", () => {
     expect(runRequest("ls -la")).toContain("Bash tool");
     expect(runRequest("ls -la")).toContain("ls -la");
+  });
+});
+
+describe("requestedCommand", () => {
+  it("reads the command back from a run request", () => {
+    expect(requestedCommand(runRequest("ls -la"))).toBe("ls -la");
+    expect(requestedCommand(runRequest("docker run -e FOO=1 image"))).toBe("docker run -e FOO=1 image");
+  });
+  it("leaves every other message alone", () => {
+    for (const text of ["ls -la", "Run this command", `${runRequest("ls")} and more\nlines`, `Please: ${runRequest("ls")}`]) expect(requestedCommand(text)).toBeNull();
+  });
+});
+
+describe("typedCommand", () => {
+  it("reads a whole message of `!cmd` or `! cmd` as the command", () => {
+    expect(typedCommand("!hoop login")).toBe("hoop login");
+    expect(typedCommand("! hoop login")).toBe("hoop login");
+  });
+  it("joins lines continued with `\\`", () => {
+    expect(typedCommand("! docker run \\\n  -e FOO=1 image")).toBe("docker run -e FOO=1 image");
+    expect(typedCommand("! docker run \\ \t\n  -e FOO=1 image")).toBe("docker run -e FOO=1 image");
+  });
+  it("leaves every other message alone", () => {
+    for (const text of ["Hello!", "!", "! ", "Wow ! really", "!ls\nthen more", "!\nplease explain", "please !ls"]) expect(typedCommand(text)).toBeNull();
   });
 });
 
