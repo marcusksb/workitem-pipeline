@@ -831,7 +831,23 @@ async fn a_chat_session_started_with_a_message_takes_it_as_the_second_turn() {
     chat_workspace(&w).await;
     let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"message":"do the X thing"}"#).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    let out = || chat_out(&w.ws.join(dir).join(".chat"));
+    let folder = w.ws.join(dir).join(".chat");
+    let out = || chat_out(&folder);
+    eventually("the launch prompt's turn came back", || lines(&out()).len() == 1).await;
+    // The stub runs no hooks: the message waits for the turn-end hook, which Claude runs.
+    let name = out().file_name().unwrap().to_string_lossy().into_owned();
+    let id = name.strip_suffix(".out.jsonl").unwrap();
+    assert!(fs::read_to_string(folder.join(format!("{id}.next.jsonl"))).unwrap().contains("do the X thing"));
+    assert_eq!(lines(&out()).len(), 1, "not queued during the first turn");
+    let mut hook = std::process::Command::new(skills().join("workitem-pipeline/bin/workitem-notify"))
+        .arg("--turn-end")
+        .env("WORKITEM", dir)
+        .env("WORKITEM_FILE", w.ws.join(dir).join("workitem.md"))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut hook.stdin.take().unwrap(), format!(r#"{{"hook_event_name":"Stop","session_id":"{id}"}}"#).as_bytes()).unwrap();
+    assert!(hook.wait().unwrap().success());
     eventually("both turns came back", || lines(&out()).len() == 2).await;
     let all = lines(&out());
     assert!(all[0]["message"]["content"].as_str().unwrap().contains("You are working on workitem T-52-first"), "{}", all[0]);

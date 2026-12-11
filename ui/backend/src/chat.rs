@@ -61,8 +61,16 @@ impl Chat {
         self.dir.join(format!("{}.out.jsonl", self.id))
     }
 
+    /// The human's first message while the launch prompt's turn runs (decision 119): the turn-end
+    /// hook (`workitem-notify --turn-end`) moves it into the input. Claude reads a line queued in
+    /// the input during a turn into that turn, so the message would arrive mid-work.
+    pub fn next(&self) -> PathBuf {
+        self.dir.join(format!("{}.next.jsonl", self.id))
+    }
+
     /// Empties the input, since a resume must not replay the earlier user messages as new turns,
-    /// and writes `prompt` and then `message` as its first lines; creates the output when the conversation is new,
+    /// and writes `prompt` as its first line and `message` to `next` (a start without one removes
+    /// a left-over one); creates the output when the conversation is new,
     /// which a continued one appends to. Called after the session name is known to be free, so a
     /// live session's input is never truncated.
     pub fn prepare(&self, prompt: Option<&str>, message: Option<&str>) -> std::result::Result<(), String> {
@@ -74,8 +82,14 @@ impl Chat {
             return Err(format!("'{}' is not a conversation id", self.id));
         }
         fs::create_dir_all(&self.dir).map_err(fail(&self.dir))?;
-        let text: String = prompt.into_iter().chain(message).map(|line| user_line(line) + "\n").collect();
-        fs::write(self.input(), text).map_err(fail(&self.input()))?;
+        let lines = |text: Option<&str>| text.map(|text| user_line(text) + "\n").unwrap_or_default();
+        fs::write(self.input(), lines(prompt)).map_err(fail(&self.input()))?;
+        match message {
+            Some(_) => fs::write(self.next(), lines(message)).map_err(fail(&self.next()))?,
+            None => fs::remove_file(self.next())
+                .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+                .map_err(fail(&self.next()))?,
+        }
         let output = self.output();
         let mut file = fs::OpenOptions::new().create(true).read(true).append(true).open(&output).map_err(fail(&output))?;
         // A session killed mid-write leaves a partial last line; the next event must not join it.
@@ -326,13 +340,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let chat = Chat { dir: dir.path().join(".chat"), id: "abc-1".into() };
         chat.prepare(Some("first"), Some("hi")).unwrap();
-        assert_eq!(fs::read_to_string(chat.input()).unwrap(), format!("{}\n{}\n", user_line("first"), user_line("hi")));
+        assert_eq!(fs::read_to_string(chat.input()).unwrap(), format!("{}\n", user_line("first")));
+        assert_eq!(fs::read_to_string(chat.next()).unwrap(), format!("{}\n", user_line("hi")), "the message waits for the first turn's end");
         let start = "{\"type\":\"session_start\"}\n";
         assert_eq!(fs::read_to_string(chat.output()).unwrap(), start, "each start is marked");
         fs::write(chat.output(), "old\n").unwrap();
         append(&chat.input(), "second").unwrap();
         chat.prepare(None, None).unwrap();
         assert_eq!(fs::read_to_string(chat.input()).unwrap(), "", "a resume replays nothing");
+        assert!(!chat.next().exists(), "nor sends a message a dead session left waiting");
         assert_eq!(fs::read_to_string(chat.output()).unwrap(), format!("old\n{start}"), "history stays");
         fs::write(chat.output(), "old\n{\"cut").unwrap();
         chat.prepare(None, None).unwrap();

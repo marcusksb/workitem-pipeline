@@ -55,8 +55,8 @@ impl Place<'_> {
 /// existing or to create, in `WORKITEM_WORKTREE` (decision 80); on a board without a repo it
 /// starts in the item folder with the workspace and every board's repo added. A workspace session
 /// starts in the workspace folder with every board's repo added. `message` is the human's first
-/// message (decision 119): it ends a terminal session's prompt and is the second input line of a
-/// chat session, so both are in place before the agent starts.
+/// message (decision 119): it ends a terminal session's prompt, and a chat session sends it when
+/// the launch prompt's turn ends (`Chat::next`); either way it is in place before the agent starts.
 pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: &str, message: Option<&str>, model_override: Option<&str>) -> Result<(), String> {
     launch(state, session, workspace, scope, Some(prompt), message, model_override, None).await
 }
