@@ -3,7 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
-import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, typedCommand, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, requestedCommand, runRequest, typedCommand, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
 import { IconArrowUp, IconStop } from "./icons";
 import { chatLinks } from "./markdownLinks";
 import { ErrorText, prose } from "./parts";
@@ -140,6 +140,20 @@ export function Chat({ target }: { target: ChatTarget }) {
 
 /** A message of the human; a pending one is sent but not yet echoed by Claude. */
 function UserBubble({ text, pending }: { text: string; pending?: boolean }) {
+  const command = requestedCommand(text);
+  if (command !== null) {
+    return (
+      <div className="flex justify-end" data-testid="requested-command">
+        <div
+          title={pending ? "Sent; waiting for the agent to pick it up" : "You asked the agent to run this with its Bash tool"}
+          className={cn("flex max-w-[85%] min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-[13px]", pending && "opacity-60")}
+        >
+          <span className="font-semibold">Bash</span>
+          <span className="min-w-0 truncate font-mono text-muted-foreground">{command}</span>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex justify-end">
       <div

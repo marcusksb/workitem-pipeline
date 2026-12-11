@@ -211,7 +211,14 @@ export function bangCommands(text: string): string[] {
 }
 
 /** The message that makes Claude run `command` through its Bash tool: a headless session has no `!` mode (decision 108). */
-export const runRequest = (command: string) => `Run this command with the Bash tool and show me the output:\n\n${command}`;
+const RUN_REQUEST = "Run this command with the Bash tool and show me the output:\n\n";
+export const runRequest = (command: string) => RUN_REQUEST + command;
+
+/** The command of a message that is a `runRequest`: the chat shows it as a compact Bash line, not the wrapped request (decision 117). */
+export function requestedCommand(text: string): string | null {
+  const command = text.startsWith(RUN_REQUEST) ? text.slice(RUN_REQUEST.length) : "";
+  return command && !command.includes("\n") ? command : null;
+}
 
 /** The command of a message typed as `!cmd` or `! cmd` (one line, or lines continued with `\`): a headless session has no `!` mode, so the text would reach Claude as a chat message and nothing would run (decision 116). */
 export function typedCommand(text: string): string | null {
