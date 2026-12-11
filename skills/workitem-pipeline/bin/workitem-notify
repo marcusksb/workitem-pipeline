@@ -10,6 +10,7 @@ Needs WORKITEM and WORKITEM_FILE in the env.
 `--turn-end` is the Stop hook of a chat session (headless Claude, no Notification hook):
 the end of a turn is the wait for input, so it applies the same rules as a notification
 that is no permission or elicitation prompt, and names no tmux session in the reason.
+`--turn-start` is its UserPromptSubmit hook: it sets that status back to `working`.
 In a planning session (WORKITEM_PLAN, the plan record) it sets the
 record's `status: working` to `waiting` instead.
 In a create session (WORKITEM_CREATE, its tmux session name) it sets the
@@ -65,6 +66,11 @@ if plan:
 
 name, file = os.environ.get("WORKITEM"), os.environ.get("WORKITEM_FILE")
 if not name or not file:
+    sys.exit(0)
+
+# A chat session's next turn starts (UserPromptSubmit): the item works again. The value is WAITING_FOR_INPUT below.
+if "--turn-start" in sys.argv[1:]:
+    replace_status(file, "agent_status", lambda s: s == "blocked: waiting for input", "working")
     sys.exit(0)
 
 # The turn-end value is also chat.rs::WAITING_FOR_INPUT and boardState.ts::WAITING_FOR_INPUT (decision 113); change all three together.

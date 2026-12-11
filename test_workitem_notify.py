@@ -46,11 +46,16 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(self.notify("ok", "permission_prompt"), "ok")
         self.assertEqual(self.notify("blocked: why", "permission_prompt"), "blocked: why")
 
-    def turn_end(self, status):
+    def turn_end(self, status, flag="--turn-end", event="Stop"):
         self.file.write_text(f"---\ntitle: t\nagent_status: {status}\n---\n")
-        stdin = json.dumps({"hook_event_name": "Stop"})
-        subprocess.run(["python3", str(NOTIFY), "--turn-end"], input=stdin, text=True, env=self.env, check=True)
+        stdin = json.dumps({"hook_event_name": event})
+        subprocess.run(["python3", str(NOTIFY), flag], input=stdin, text=True, env=self.env, check=True)
         return next(l for l in self.file.read_text().splitlines() if l.startswith("agent_status:")).removeprefix("agent_status: ")
+
+    def test_the_start_of_a_chat_turn_makes_an_item_waiting_for_input_work_again(self):
+        self.assertEqual(self.turn_end("blocked: waiting for input", "--turn-start", "UserPromptSubmit"), "working")
+        for status in ("working", "waiting: CI on PR #1", "ok", "blocked: why"):
+            self.assertEqual(self.turn_end(status, "--turn-start", "UserPromptSubmit"), status)
 
     def test_the_end_of_a_chat_turn_blocks_a_working_item_without_a_tmux_hint(self):
         self.assertEqual(self.turn_end("working"), "blocked: waiting for input")

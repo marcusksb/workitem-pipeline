@@ -34,7 +34,7 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
   const [text, setText] = useState("");
   const startSession = (e: FormEvent) => {
     e.preventDefault();
-    if (text.trim()) void run("Start session", () => api.startSession(item, text).then(() => setText("")));
+    if (text.trim() && !busy) void run("Start session", () => api.startSession(item, text).then(() => setText("")));
   };
 
   const canStart = item.approved && item.develops && !item.session && !isBlocked(item);

@@ -235,7 +235,7 @@ pub async fn start(
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
     let prompt = launch::handler_prompt(&state, &place, &stage, &instructions);
-    launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::NotBlocked).await
+    launch_item_session(&state, &workspace, &path, &place, &prompt, None, Admit::NotBlocked).await
 }
 
 #[derive(Deserialize)]
@@ -294,7 +294,7 @@ pub async fn fix(
     // A missing or unreadable skill is not a state that retrying fixes, like a handler's.
     let instructions = launch::instructions(&state, &workspace, &item.board, fixer.skill()).map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e))?;
     let prompt = launch::fix_prompt(&state, &place, &repo, &item.pr, fixer, &instructions);
-    launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Ok).await
+    launch_item_session(&state, &workspace, &path, &place, &prompt, None, Admit::Ok).await
 }
 
 /// The optional body of `start_session`: the human's first message.
@@ -305,8 +305,7 @@ struct StartSession {
 
 /// A free-form agent session on the workitem, in any stage: the human drives it from the
 /// terminal tab. Same `wi-<dir>` session as the handlers, so it is the item's lock too.
-/// A body `{"message": "..."}` is the human's first message: part of a terminal session's
-/// prompt, the next input line of a chat session. Any other body (none included) starts a plain
+/// A body `{"message": "..."}` is the human's first message (see `launch::spawn`). Any other body (none included) starts a plain
 /// session, so the older callers keep working.
 pub async fn start_session(
     State(state): State<Shared>,
@@ -315,15 +314,10 @@ pub async fn start_session(
 ) -> Result<(StatusCode, Json<Launched>)> {
     let (workspace, path, item) = find(&state, &workspace, &dir)?;
     let message = serde_json::from_slice::<StartSession>(&body).ok().and_then(|b| b.message).filter(|m| !m.trim().is_empty());
-    let chat = launch::headless(&workspace, crate::config::AgentKind::Claude);
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
-    let prompt = launch::session_prompt(&state, &place, message.as_deref().filter(|_| !chat));
-    let launched = launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Human).await?;
-    if let Some(message) = message.filter(|_| chat) {
-        crate::chat::send_item_message(&state, &workspace, &dir, &message).await?;
-    }
-    Ok(launched)
+    let prompt = launch::session_prompt(&state, &place);
+    launch_item_session(&state, &workspace, &path, &place, &prompt, message.as_deref(), Admit::Human).await
 }
 
 /// Continues the conversation of the item's last recorded run (decision 100) in the item's
@@ -445,7 +439,7 @@ pub async fn discuss_brief(
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
     let prompt = launch::brief_prompt(&state, &place);
-    launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Human).await
+    launch_item_session(&state, &workspace, &path, &place, &prompt, None, Admit::Human).await
 }
 
 /// Which `agent_status` an item session may start from.
@@ -459,7 +453,7 @@ enum Admit {
     Human,
 }
 
-/// Starts `wi-<dir>` with `prompt`. The status is `working` while it runs: an `ok` item with
+/// Starts `wi-<dir>` with `prompt` and the human's first `message`, if any. The status is `working` while it runs: an `ok` item with
 /// a live session is reaped by the dispatcher. Session and status are checked under `busy`, on
 /// the file as it is now: a copy read before the lock can be stale (a watcher may have started
 /// a handler meanwhile), and restoring it would make the dispatcher kill that handler.
@@ -470,6 +464,7 @@ async fn launch_item_session(
     path: &Path,
     place: &Place<'_>,
     prompt: &str,
+    message: Option<&str>,
     admit: Admit,
 ) -> Result<(StatusCode, Json<Launched>)> {
     let dir = place.dir;
@@ -493,7 +488,7 @@ async fn launch_item_session(
     };
     let session = format!("wi-{dir}");
     set_status(path, "working").map_err(internal)?;
-    if let Err(e) = launch::spawn(state, &session, workspace, Scope::Item(place), &prompt, None).await {
+    if let Err(e) = launch::spawn(state, &session, workspace, Scope::Item(place), &prompt, message, None).await {
         let _ = set_status(path, &item.agent_status);
         return Err(conflict(e));
     }
@@ -647,7 +642,7 @@ pub async fn create(
     let session = agent_session_name("wi-new-");
     let prompt = launch::create_prompt(&state, &workspace, &session, body.input.trim(), &board).map_err(conflict)?;
     let _busy = state.busy.lock().await;
-    launch::spawn(&state, &session, &workspace, Scope::Workspace, &prompt, None).await.map_err(conflict)?;
+    launch::spawn(&state, &session, &workspace, Scope::Workspace, &prompt, None, None).await.map_err(conflict)?;
     Ok((StatusCode::ACCEPTED, Json(Launched { session })))
 }
 
@@ -675,6 +670,6 @@ pub async fn fix_board(
     let session = agent_session_name("wi-new-fix-");
     let prompt = launch::fix_board_prompt(&state, &workspace, &board, resolved.error.as_deref(), &problems, &session);
     let _busy = state.busy.lock().await;
-    launch::spawn(&state, &session, &workspace, Scope::Workspace, &prompt, None).await.map_err(conflict)?;
+    launch::spawn(&state, &session, &workspace, Scope::Workspace, &prompt, None, None).await.map_err(conflict)?;
     Ok((StatusCode::ACCEPTED, Json(Launched { session })))
 }

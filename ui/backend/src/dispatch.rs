@@ -109,7 +109,7 @@ pub async fn launch_handler(state: &AppState, workspace: &Workspace, item: &Work
     let place = launch::Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
     let _ = set_status(path, "working");
     let prompt = launch::handler_prompt(state, &place, stage, instructions);
-    launch::spawn(state, &name, workspace, launch::Scope::Item(&place), &prompt, model).await.map_err(|e| {
+    launch::spawn(state, &name, workspace, launch::Scope::Item(&place), &prompt, None, model).await.map_err(|e| {
         let error = format!("cannot start {name}: {e}");
         block(&error);
         error

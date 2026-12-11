@@ -2661,7 +2661,7 @@ async fn a_prompt_over_the_tmux_command_limit_reaches_the_agent_unchanged() {
     let project = w.state.store.workspace("app").unwrap();
     // tmux refuses commands over about 16 KB; the prompt must not be part of one.
     let prompt = format!("{}\n'quotes' \"and\" $(no expansion) `here`\n\n", "x".repeat(20_000));
-    workitem_ui::launch::spawn(&w.state, "wi-big", &project, workitem_ui::launch::Scope::Workspace, &prompt, None).await.unwrap();
+    workitem_ui::launch::spawn(&w.state, "wi-big", &project, workitem_ui::launch::Scope::Workspace, &prompt, None, None).await.unwrap();
     eventually("the agent ran", || !args_log(&w).is_empty()).await;
     let log = args_log(&w);
     let (args, _settings) = log.split_once("\nsettings=").unwrap();

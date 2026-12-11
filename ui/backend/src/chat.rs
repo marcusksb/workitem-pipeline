@@ -27,7 +27,7 @@ use crate::{api::ApiError, config::Workspace, permissions, plans, tmux, workitem
 
 type Result<T> = std::result::Result<T, ApiError>;
 
-/// What the turn-end hook sets an item to between turns: idle until the human writes. `workitem-notify --turn-end` and
+/// What the turn-end hook sets an item to between turns: idle until the human writes. `workitem-notify --turn-end`, `--turn-start` and
 /// `boardState.ts::WAITING_FOR_INPUT` repeat it (decision 113); change all three together.
 pub const WAITING_FOR_INPUT: &str = "blocked: waiting for input";
 
@@ -62,10 +62,10 @@ impl Chat {
     }
 
     /// Empties the input, since a resume must not replay the earlier user messages as new turns,
-    /// and writes `prompt` as its first line; creates the output when the conversation is new,
+    /// and writes `prompt` and then `message` as its first lines; creates the output when the conversation is new,
     /// which a continued one appends to. Called after the session name is known to be free, so a
     /// live session's input is never truncated.
-    pub fn prepare(&self, prompt: Option<&str>) -> std::result::Result<(), String> {
+    pub fn prepare(&self, prompt: Option<&str>, message: Option<&str>) -> std::result::Result<(), String> {
         let fail = |path: &Path| {
             let path = path.to_path_buf();
             move |e: std::io::Error| format!("{}: {e}", path.display())
@@ -74,10 +74,7 @@ impl Chat {
             return Err(format!("'{}' is not a conversation id", self.id));
         }
         fs::create_dir_all(&self.dir).map_err(fail(&self.dir))?;
-        let mut text = prompt.map(user_line).unwrap_or_default();
-        if !text.is_empty() {
-            text.push('\n');
-        }
+        let text: String = prompt.into_iter().chain(message).map(|line| user_line(line) + "\n").collect();
         fs::write(self.input(), text).map_err(fail(&self.input()))?;
         let output = self.output();
         let mut file = fs::OpenOptions::new().create(true).read(true).append(true).open(&output).map_err(fail(&output))?;
@@ -210,13 +207,6 @@ fn message_line(body: Text) -> Result<String> {
     Ok(user_line(&body.text))
 }
 
-/// Appends a user turn to the input of the item's live chat session.
-pub async fn send_item_message(state: &AppState, workspace: &Workspace, dir: &str, text: &str) -> Result<()> {
-    let resolved = Target::Item(dir.to_string()).resolve(workspace)?;
-    let chat = live(state, workspace, &resolved).await?;
-    append(&chat.input(), &user_line(text)).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", chat.input().display())))
-}
-
 /// A message starts a turn, so an item the turn-end hook left waiting for input is `working` again.
 pub async fn item_message(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>, Json(body): Json<Text>) -> Result<StatusCode> {
     let status = send(&state, &workspace, Target::Item(dir.clone()), || message_line(body)).await?;
@@ -335,17 +325,17 @@ mod tests {
     fn prepare_empties_the_input_and_keeps_the_output() {
         let dir = tempfile::tempdir().unwrap();
         let chat = Chat { dir: dir.path().join(".chat"), id: "abc-1".into() };
-        chat.prepare(Some("first")).unwrap();
-        assert_eq!(fs::read_to_string(chat.input()).unwrap(), format!("{}\n", user_line("first")));
+        chat.prepare(Some("first"), Some("hi")).unwrap();
+        assert_eq!(fs::read_to_string(chat.input()).unwrap(), format!("{}\n{}\n", user_line("first"), user_line("hi")));
         let start = "{\"type\":\"session_start\"}\n";
         assert_eq!(fs::read_to_string(chat.output()).unwrap(), start, "each start is marked");
         fs::write(chat.output(), "old\n").unwrap();
         append(&chat.input(), "second").unwrap();
-        chat.prepare(None).unwrap();
+        chat.prepare(None, None).unwrap();
         assert_eq!(fs::read_to_string(chat.input()).unwrap(), "", "a resume replays nothing");
         assert_eq!(fs::read_to_string(chat.output()).unwrap(), format!("old\n{start}"), "history stays");
         fs::write(chat.output(), "old\n{\"cut").unwrap();
-        chat.prepare(None).unwrap();
+        chat.prepare(None, None).unwrap();
         assert_eq!(fs::read_to_string(chat.output()).unwrap(), format!("old\n{{\"cut\n{start}"), "a partial line is ended");
     }
 
@@ -354,7 +344,7 @@ mod tests {
         assert!(valid_conversation("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"));
         for bad in ["", "../x", "a/b", "a.b", "a b"] {
             assert!(!valid_conversation(bad), "{bad}");
-            assert!(Chat { dir: PathBuf::from("/nonexistent"), id: bad.into() }.prepare(None).is_err());
+            assert!(Chat { dir: PathBuf::from("/nonexistent"), id: bad.into() }.prepare(None, None).is_err());
         }
     }
 
