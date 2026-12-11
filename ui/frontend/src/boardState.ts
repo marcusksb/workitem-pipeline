@@ -26,6 +26,13 @@ export const blockedKey = (item: Item) => `${itemKey(item)}|${item.agent_status}
  * has focus, since its question is on screen already. */
 export const alertsFor = (openKey: string | undefined, focused: boolean) => (item: Item) => !(focused && itemKey(item) === openKey);
 
+/** The browser notification for a blocked item. Its `tag` is the item's key, so a newer block of the same item replaces the notification still
+ * open instead of stacking a second one (114); `renotify` stays off, so the replacement does not alert again. */
+export const blockedNotification = (item: Item) => ({
+  title: `Workitem blocked (${item.workspace})`,
+  options: { body: `${item.dir}: ${item.agent_status}`, tag: itemKey(item) } satisfies NotificationOptions,
+});
+
 /** Blocked items that were not blocked with the same reason in `seen` (keys from `blockedKey`). */
 export function newlyBlocked(seen: Set<string>, items: Item[]): Item[] {
   return items.filter((item) => isBlocked(item) && !seen.has(blockedKey(item)));
