@@ -3015,11 +3015,13 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     assert!(connect_async(request("http://evil.example")).await.is_err());
     let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
     let mut seen: Vec<String> = vec![];
-    collect(&mut socket, 4, &mut seen).await.expect("history");
+    collect(&mut socket, 5, &mut seen).await.expect("history and the marker that ends it");
     assert!(seen[2].contains("second"), "{seen:?}");
+    assert_eq!(seen[4], r#"{"type":"workload_live"}"#, "the history ends with the live marker: {seen:?}");
     post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"live"}"#).await;
-    collect(&mut socket, 5, &mut seen).await.expect("a line appended later");
-    assert!(seen[4].contains("live"), "{seen:?}");
+    collect(&mut socket, 6, &mut seen).await.expect("a line appended later");
+    assert!(seen[5].contains("live"), "{seen:?}");
+    assert_eq!(seen.iter().filter(|f| f.contains("workload_live")).count(), 1, "the marker comes once: {seen:?}");
 
     // A pending permission request is a `permission` frame on the stream, and its answer clears it.
     let call = ask_permission(&w, &format!("/api/mcp/app/{dir}?chat=true"), serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));

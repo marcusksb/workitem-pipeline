@@ -3,7 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
-import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, requestedCommand, runRequest, typedCommand, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, requestedCommand, runRequest, typedCommand, ToolCall, toolSummary, Turn, flushes, isBusy, withSent } from "./chatEvents";
 import { IconArrowUp, IconStop } from "./icons";
 import { chatLinks } from "./markdownLinks";
 import { ErrorText, prose } from "./parts";
@@ -13,6 +13,16 @@ import { cn } from "@/lib/utils";
 /** Unsent text per chat (its target as JSON). Switching tabs or items unmounts the chat; the draft waits here until the page reloads. */
 const drafts = new Map<string, string>();
 
+/** The message queued while a turn runs, per chat. Kept here for the same reason as the drafts. `failed`: sending it failed, so it waits for the human. */
+type Queued = { text: string; failed?: boolean };
+const queues = new Map<string, Queued>();
+
+/** What a typed text sends: `!cmd` is a request to run it. */
+const outgoing = (text: string) => {
+  const command = typedCommand(text);
+  return command ? runRequest(command) : text;
+};
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The conversation of a headless Claude session (decision 106): its history, then what Claude appends. The stream is
@@ -20,6 +30,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function Chat({ target }: { target: ChatTarget }) {
   const [state, setState] = useState<ChatState>(emptyChat);
   const [error, setError] = useState<string>();
+  const [queued, setQueued] = useState<Queued | undefined>(() => queues.get(JSON.stringify(target)));
   const list = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const key = JSON.stringify(target);
@@ -65,6 +76,11 @@ export function Chat({ target }: { target: ChatTarget }) {
   }, [key]);
 
   // Follow the end of the conversation, unless the human scrolled up to read.
+  useEffect(() => {
+    if (queued) queues.set(key, queued);
+    else queues.delete(key);
+  }, [key, queued]);
+
   useLayoutEffect(() => {
     const element = list.current;
     if (element && stuck.current) element.scrollTop = element.scrollHeight;
@@ -87,6 +103,13 @@ export function Chat({ target }: { target: ChatTarget }) {
   );
 
   // Stable, so a memoized TurnView re-renders only for a turn that changed.
+  // A message queued during a turn goes out once the turn has ended.
+  useEffect(() => {
+    if (!queued || queued.failed || !flushes(state, true)) return;
+    setQueued(undefined);
+    void send(outgoing(queued.text)).then((ok) => ok || setQueued({ text: queued.text, failed: true }));
+  }, [state, queued, send]);
+
   const onRun = useCallback((command: string) => void send(runRequest(command)), [send]);
   const onAnswer = useCallback((answers: Record<string, string>) => void send(answerMessage(answers)), [send]);
 
@@ -133,7 +156,7 @@ export function Chat({ target }: { target: ChatTarget }) {
         )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <Composer draftKey={key} running={running} model={state.model} onSend={send} onStop={() => void stop()} />
+      <Composer draftKey={key} running={running} queued={queued} onQueue={(text) => setQueued({ text })} onUnqueue={() => setQueued(undefined)} model={state.model} onSend={send} onStop={() => void stop()} />
     </div>
   );
 }
@@ -397,7 +420,25 @@ function QuestionCard({
 }
 
 /** The input: Enter sends, Shift+Enter makes a newline, and it grows with its text. */
-function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: string; running: boolean; model?: string; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
+function Composer({
+  draftKey,
+  running,
+  queued,
+  model,
+  onSend,
+  onQueue,
+  onUnqueue,
+  onStop,
+}: {
+  draftKey: string;
+  running: boolean;
+  queued?: Queued;
+  model?: string;
+  onSend: (text: string) => Promise<boolean>;
+  onQueue: (text: string) => void;
+  onUnqueue: () => void;
+  onStop: () => void;
+}) {
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -419,23 +460,41 @@ function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: stri
   }, [text]);
   const submit = () => {
     const sent = text.trim();
-    // While a turn runs, Stop replaces Send and Enter sends nothing.
-    if (!sent || running) return;
+    // While a turn runs, Enter queues one message (it goes out when the turn ends); Stop stays the button.
+    if (!sent || (running && queued)) return;
     setText("");
+    if (running) return onQueue(sent);
     // A message that was not sent comes back, unless the human already typed another.
-    const command = typedCommand(sent);
-    void onSend(command ? runRequest(command) : sent).then((ok) => ok || setText((current) => current || sent));
+    void onSend(outgoing(sent)).then((ok) => ok || setText((current) => current || sent));
   };
   const round = "grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40";
   // Styled like the plan composer: a floating card, the text on top, a row with the model and a round button below.
   return (
     <div className="flex flex-col gap-1 rounded-2xl border border-border bg-card p-3 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)]">
+      {queued && (
+        <div className="flex items-start gap-2 rounded-lg bg-muted px-2.5 py-1.5 text-[13px]" data-testid="queued-message">
+          <span className="shrink-0 font-semibold">{queued.failed ? "Not sent" : "Queued"}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground" title={queued.text}>
+            {queued.text}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer text-muted-foreground underline hover:text-foreground"
+            onClick={() => {
+              setText((current) => current || queued.text);
+              onUnqueue();
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      )}
       <textarea
         ref={area}
         rows={1}
         value={text}
         aria-label="Message"
-        placeholder="Message the agent (Enter sends, Shift+Enter for a new line)"
+        placeholder={running ? "Enter queues the message until the agent is done (Shift+Enter for a new line)" : "Message the agent (Enter sends, Shift+Enter for a new line)"}
         className="min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground"
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {

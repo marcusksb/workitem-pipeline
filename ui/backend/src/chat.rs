@@ -260,7 +260,8 @@ fn read_from(path: &Path, offset: u64) -> std::io::Result<Vec<u8>> {
 /// Sends every line of the output file as a text frame, from its start, then each line as it is
 /// appended. Only whole lines are sent: Claude's write may be caught half done. The pending
 /// permission requests of the conversation (`key`) go out as a `permission` frame whenever they
-/// change, and on connect when there are any (decision 107). When the target's live session
+/// change, and on connect when there are any (decision 107). One `workload_live` frame follows the
+/// first read that reaches the end of the file: what came before it is history (decision 119). When the target's live session
 /// holds another conversation (the next run started), the socket is closed so the client
 /// reconnects to that one.
 async fn follow(mut socket: WebSocket, chat: Chat, state: Shared, key: String, workspace: Workspace, resolved: Resolved) {
@@ -269,6 +270,7 @@ async fn follow(mut socket: WebSocket, chat: Chat, state: Shared, key: String, w
     let mut sent = vec![];
     let mut offset = 0u64;
     let mut pending: Vec<u8> = vec![];
+    let mut caught_up = false;
     let mut tick = tokio::time::interval(Duration::from_millis(150));
     loop {
         tokio::select! {
@@ -285,11 +287,18 @@ async fn follow(mut socket: WebSocket, chat: Chat, state: Shared, key: String, w
                 let file = path.clone();
                 let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || read_from(&file, at)).await else { continue };
                 offset += bytes.len() as u64;
+                let at_end = bytes.len() < 1 << 20;
                 pending.extend(bytes);
                 while let Some(end) = pending.iter().position(|b| *b == b'\n') {
                     let line: Vec<u8> = pending.drain(..=end).collect();
                     let text = String::from_utf8_lossy(&line[..end]).into_owned();
                     if !text.is_empty() && socket.send(Message::Text(text.into())).await.is_err() {
+                        return;
+                    }
+                }
+                if at_end && !caught_up {
+                    caught_up = true;
+                    if socket.send(Message::Text(json!({ "type": "workload_live" }).to_string().into())).await.is_err() {
                         return;
                     }
                 }

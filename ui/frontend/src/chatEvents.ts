@@ -27,9 +27,11 @@ export type ChatState = {
   sent: string[];
   /** The model of the session: from its `system` init line, then from each reply (it follows a `/model` switch). */
   model?: string;
+  /** The stream has replayed the output file up to its end (the `workload_live` frame): what follows is happening now. */
+  live: boolean;
 };
 
-export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {}, sent: [] };
+export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {}, sent: [], live: false };
 
 /** A message the input sent, shown at once. */
 export function withSent(state: ChatState, text: string): ChatState {
@@ -39,6 +41,9 @@ export function withSent(state: ChatState, text: string): ChatState {
 /** The agent is busy: a turn runs, or a sent message waits for it. Not folded into `running`: a `result` replayed
  *  after a reconnect would clear that while the message still waits. */
 export const isBusy = (state: ChatState) => state.running || state.sent.length > 0;
+
+/** A message the human queued while a turn ran can be sent: the stream is live, the agent is idle, and one waits. A replay passes through idle at every old `result`, hence `live`. */
+export const flushes = (state: ChatState, queued: boolean) => queued && state.live && !isBusy(state);
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -115,6 +120,10 @@ function foldLine(draft: ChatState, line: string) {
     draft.requests = requests as unknown as PermissionRequest[];
     return;
   }
+  if (event.type === "workload_live") {
+    draft.live = true;
+    return;
+  }
   if (event.type === "workload_switch") return addTurn(draft, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
   // What a subagent says stays inside its tool call.
   if (event.parent_tool_use_id) return;
@@ -153,6 +162,7 @@ function foldLine(draft: ChatState, line: string) {
 /** The draft differs from `state` in something the chat shows. `tools` changes only with `turns`. */
 const differs = (draft: ChatState, state: ChatState) =>
   draft.running !== state.running ||
+  draft.live !== state.live ||
   draft.model !== state.model ||
   draft.sent !== state.sent ||
   draft.requests !== state.requests ||
