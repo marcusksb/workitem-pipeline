@@ -119,18 +119,19 @@ export function Chat({ target }: { target: ChatTarget }) {
             onAnswer={onAnswer}
           />
         ))}
-        {state.sent.map((text, index) => (
-          <UserBubble key={index} text={text} pending />
-        ))}
         {state.requests.map((request) => (
           <RequestCard key={request.id} request={request} target={target} onError={setError} />
         ))}
-        {state.turns.length === 0 && state.requests.length === 0 && state.sent.length === 0 ? (
+        {/* The running turn's state goes above the messages waiting for it (a start's first message, 119, or one sent meanwhile). */}
+        {state.turns.length === 0 && state.requests.length === 0 ? (
           // Claude echoes the first message only once it has started up, which takes a few seconds.
           <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Starting the session…</div>
         ) : (
           running && state.requests.length === 0 && <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Working…</div>
         )}
+        {state.sent.map((text, index) => (
+          <UserBubble key={index} text={text} pending />
+        ))}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
       <Composer draftKey={key} running={running} model={state.model} onSend={send} onStop={() => void stop()} />
