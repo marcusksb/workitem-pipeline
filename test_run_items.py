@@ -7,8 +7,8 @@ from pathlib import Path
 
 import concurrent_write
 
-BIN = Path(__file__).parent / "skills/workitem-pipeline/bin"
-RUN_ITEMS = Path(__file__).parent / "skills/workitem-pipeline/watch/run-items"
+BIN = Path(__file__).parent / "skills/workload/bin"
+RUN_ITEMS = Path(__file__).parent / "skills/workload/watch/run-items"
 
 
 class RunItemsTest(unittest.TestCase):

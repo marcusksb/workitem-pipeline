@@ -42,13 +42,13 @@ pub fn valid_name(name: &str) -> bool {
 /// `watch/<name>`, the workspace's `watch/<name>`, the bundled one. A workspace watcher passes an
 /// empty `board`, which skips the first.
 pub fn resolve(state: &AppState, workspace: &Workspace, board: &str, name: &str) -> Result<Found, String> {
-    let places = locate::places(workspace, board, "watch", state.skills_dir.join("workitem-pipeline/watch"));
+    let places = locate::places(workspace, board, "watch", state.skills_dir.join("workload/watch"));
     locate::find(&places, Path::new(name)).ok_or_else(|| format!("watch script '{name}' not found in {}", locate::looked(&places)))
 }
 
 /// The stage action script `name` on `board`, from the `actions/` folders in the order of `resolve`.
 pub fn resolve_action(state: &AppState, workspace: &Workspace, board: &str, name: &str) -> Result<Found, String> {
-    let places = locate::places(workspace, board, "actions", state.skills_dir.join("workitem-pipeline/actions"));
+    let places = locate::places(workspace, board, "actions", state.skills_dir.join("workload/actions"));
     locate::find(&places, Path::new(name)).ok_or_else(|| format!("action script '{name}' not found in {}", locate::looked(&places)))
 }
 
@@ -195,7 +195,7 @@ fn start(state: &AppState, runs: &mut HashMap<String, u64>, key: String, watch: 
     let script = match resolve(state, workspace, board, &watch.command) {
         Ok(found) => found.path,
         Err(e) => {
-            eprintln!("workitem-ui: {key}: {e}");
+            eprintln!("workload: {key}: {e}");
             return false;
         }
     };
@@ -207,7 +207,7 @@ fn start(state: &AppState, runs: &mut HashMap<String, u64>, key: String, watch: 
     let running = state.watching.clone();
     tokio::spawn(async move {
         if let Err(e) = job.run().await {
-            eprintln!("workitem-ui: watcher {key}: {e}");
+            eprintln!("workload: watcher {key}: {e}");
         }
         running.lock().unwrap().remove(&key);
     });
@@ -237,8 +237,8 @@ impl Job {
             ("WORKITEM_BOARD", board.unwrap_or_default().to_string()),
             ("WORKITEM_STAGE", stage.map(|s| s.name.clone()).unwrap_or_default()),
             ("WORKITEM_WORKSPACE", workspace.name.clone()),
-            ("WORKITEM_UI_PORT", state.port.to_string()),
-            ("WORKITEM_UI_CONFIG", state.store.path().display().to_string()),
+            ("WORKLOAD_PORT", state.port.to_string()),
+            ("WORKLOAD_CONFIG", state.store.path().display().to_string()),
             ("WORKITEM_NEXT", stage.map(|s| s.next.join(",")).unwrap_or_default()),
             ("WORKITEM_BUSY", busy.join(",")),
             ("WORKITEM_GH", state.gh.clone()),
@@ -246,7 +246,7 @@ impl Job {
             ("WORKITEM_ON_MERGE", stage.and_then(|s| s.on_merge.clone()).unwrap_or_default()),
             ("WORKITEM_ONCE", if stage.is_some_and(|s| s.once) { "1" } else { "0" }.to_string()),
             ("WORKITEM_WHEN", stage.and_then(|s| serde_json::to_string(&s.when).ok()).unwrap_or_else(|| "{}".into())),
-            ("WORKITEM_MOVE", state.skills_dir.join("workitem-pipeline/bin/workitem-move").display().to_string()),
+            ("WORKITEM_MOVE", state.skills_dir.join("workload/bin/workitem-move").display().to_string()),
         ];
         // A board without a repo, and the workspace, have no WORKITEM_REPO; their scripts run in
         // the workspace folder.

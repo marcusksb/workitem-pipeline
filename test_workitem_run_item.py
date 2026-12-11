@@ -1,6 +1,6 @@
 import http.server, os, subprocess, tempfile, threading, unittest
 
-SCRIPT = os.path.join(os.path.dirname(__file__), "skills/workitem-pipeline/bin/workitem-run-item")
+SCRIPT = os.path.join(os.path.dirname(__file__), "skills/workload/bin/workitem-run-item")
 
 
 class Backend(http.server.BaseHTTPRequestHandler):
@@ -34,7 +34,7 @@ class WorkitemRunItemTest(unittest.TestCase):
         self.dir.cleanup()
 
     def run_item(self, *args, project="my app"):
-        env = {**os.environ, "WORKITEM_UI_PORT": str(self.server.server_port), "WORKITEM_UI_CONFIG": self.config}
+        env = {**os.environ, "WORKLOAD_PORT": str(self.server.server_port), "WORKLOAD_CONFIG": self.config}
         env.pop("WORKITEM_WORKSPACE", None)
         if project:
             env["WORKITEM_WORKSPACE"] = project

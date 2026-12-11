@@ -12,7 +12,7 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 use futures_util::StreamExt;
 use tokio_tungstenite::{connect_async, tungstenite::{client::IntoClientRequest, Message}};
-use workitem_ui::{config::Store, dispatch, router, AppState, Shared};
+use workload::{config::Store, dispatch, router, AppState, Shared};
 
 mod common;
 use common::{eventually, Tmux};
@@ -31,7 +31,7 @@ if [ -n "$WORKITEM" ]; then
   mode=$(cat "$repo/.stub-$stage" 2>/dev/null || echo idle)
   case "$mode" in
     advance) printf '\n## Review brief\n\n### Findings\nx\n### Plan\nx\n### Risk\nx\n### Size\nx\n### Test plan\nx\n### Assumptions\nx\n### Links\nx\n' >> "$file"
-      python3 "$SKILLS/workitem-pipeline/bin/workitem-move" "$file" ready_for_development ;;
+      python3 "$SKILLS/workload/bin/workitem-move" "$file" ready_for_development ;;
     block) perl -pi -e 's/^agent_status:.*/agent_status: blocked: need input/' "$file" ;;
     wait) perl -pi -e 's/^agent_status:.*/agent_status: waiting: CI/' "$file" ;;
     done) perl -pi -e 's/^agent_status:.*/agent_status: ok/' "$file" ;;
@@ -154,7 +154,7 @@ fn world() -> World {
     state.bkt = bkt.display().to_string();
     state.ask_wait = std::time::Duration::from_millis(1500);
     state.claude_projects = Some(dir.path().join("claude-config/projects"));
-    let board = workitem_ui::pipeline::NewBoard { name: "default", repo: repo.to_str().unwrap(), issue_project: "", reviewers: "" };
+    let board = workload::pipeline::NewBoard { name: "default", repo: repo.to_str().unwrap(), issue_project: "", reviewers: "" };
     state.add_board(&state.store.workspace("app").unwrap(), &board).unwrap();
     let state = Arc::new(state);
     tokio::spawn(axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), router(state.clone())).into_future());
@@ -358,7 +358,7 @@ async fn the_default_agent_runs_each_kind_with_its_own_arguments_and_glue() {
         eventually("the agent ran", || log.exists()).await;
         let args = fs::read_to_string(&log).unwrap();
         let lines: Vec<&str> = args.lines().collect();
-        let glue = skills().join(format!("workitem-pipeline/agents/{kind}/workitem-notify.ts"));
+        let glue = skills().join(format!("workload/agents/{kind}/workitem-notify.ts"));
         assert!(glue.exists(), "{}", glue.display());
         assert!(args.contains(&format!("You are working on workitem {dir}")), "the prompt comes last: {args}");
         assert!(!args.contains("--settings") && !args.contains("--mcp-config"), "{kind} gets no Claude settings: {args}");
@@ -412,7 +412,7 @@ async fn the_default_agent_runs_each_kind_with_its_own_arguments_and_glue() {
         if kind == "opencode" {
             // Shell commands ask first, as in Claude's planning sessions; the record's helper does not.
             let config: serde_json::Value = serde_json::from_str(&value(&args, "config")).unwrap();
-            let note = skills().join("workitem-pipeline/bin/workitem-plan-note");
+            let note = skills().join("workload/bin/workitem-plan-note");
             assert_eq!(config["permission"]["bash"], serde_json::json!({ "*": "ask", format!("python3 {}*", note.display()): "allow" }));
         }
         let record = w.ws.join("plans").join(format!("{id}.md"));
@@ -947,8 +947,8 @@ async fn deleting_a_board_removes_its_items_and_files() {
     write_item(&w.ws, "T-14-side", "ready_for_development", "board: side\n");
     own_session(&w, "wi-T-13-side");
     let workspace = w.state.store.workspace("app").unwrap();
-    workitem_ui::watch::set_paused(&w.state, &workspace, "side", "analyze", true).unwrap();
-    workitem_ui::watch::set_paused(&w.state, &workspace, "default", "analyze", true).unwrap();
+    workload::watch::set_paused(&w.state, &workspace, "side", "analyze", true).unwrap();
+    workload::watch::set_paused(&w.state, &workspace, "default", "analyze", true).unwrap();
     fs::write(w.state.store.sibling("watch.json"), r#"{"app/side/analyze/0": 1, "app/default/analyze/0": 1}"#).unwrap();
     assert!(state(&w, "pipelines").await.contains(r#""name":"side""#));
 
@@ -1801,7 +1801,7 @@ async fn handler_instructions_come_from_the_board_then_the_project_then_the_bund
     let project = w.state.store.workspace("app").unwrap();
     let workitems = w.ws.clone();
     fs::create_dir_all(&workitems).unwrap();
-    let find = |board: &str, name: &str| workitem_ui::launch::instructions(&w.state, &project, board, name);
+    let find = |board: &str, name: &str| workload::launch::instructions(&w.state, &project, board, name);
 
     write_skill(&workitems.join("skills"), "my-qa", "PROJECT QA\n");
     assert_eq!(find("research", "my-qa").unwrap(), "PROJECT QA\n", "front matter is stripped");
@@ -2621,7 +2621,7 @@ async fn a_prompt_over_the_tmux_command_limit_reaches_the_agent_unchanged() {
     let project = w.state.store.workspace("app").unwrap();
     // tmux refuses commands over about 16 KB; the prompt must not be part of one.
     let prompt = format!("{}\n'quotes' \"and\" $(no expansion) `here`\n\n", "x".repeat(20_000));
-    workitem_ui::launch::spawn(&w.state, "wi-big", &project, workitem_ui::launch::Scope::Workspace, &prompt, None).await.unwrap();
+    workload::launch::spawn(&w.state, "wi-big", &project, workload::launch::Scope::Workspace, &prompt, None).await.unwrap();
     eventually("the agent ran", || !args_log(&w).is_empty()).await;
     let log = args_log(&w);
     let (args, _settings) = log.split_once("\nsettings=").unwrap();
@@ -3163,8 +3163,8 @@ fn ask_permission(w: &World, uri: &str, arguments: serde_json::Value) -> tokio::
 
 /// The ids of the requests that wait on `key`, once there are `n`.
 async fn waiting_requests(w: &World, key: &str, n: usize) -> Vec<String> {
-    eventually("the requests are pending", || workitem_ui::permissions::requests(&w.state, key).len() == n).await;
-    let list = serde_json::to_value(workitem_ui::permissions::requests(&w.state, key)).unwrap();
+    eventually("the requests are pending", || workload::permissions::requests(&w.state, key).len() == n).await;
+    let list = serde_json::to_value(workload::permissions::requests(&w.state, key)).unwrap();
     list.as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect()
 }
 
@@ -3200,7 +3200,7 @@ async fn permission_answers_carry_a_denial_message_or_the_chosen_answers_and_the
     let first = ask_permission(&w, "/api/mcp/app/T-91-perm?chat=true", serde_json::json!({ "tool_name": "Write", "input": { "file_path": "a" } }));
     let second = ask_permission(&w, "/api/mcp/app/T-91-perm?chat=true", serde_json::json!({ "tool_name": "AskUserQuestion", "input": { "questions": [{ "question": "Which?" }] } }));
     let ids = waiting_requests(&w, "app/T-91-perm", 2).await;
-    let requests = serde_json::to_value(workitem_ui::permissions::requests(&w.state, "app/T-91-perm")).unwrap();
+    let requests = serde_json::to_value(workload::permissions::requests(&w.state, "app/T-91-perm")).unwrap();
     let of = |tool: &str| ids[requests.as_array().unwrap().iter().position(|r| r["tool_name"] == tool).unwrap()].clone();
 
     let body = format!(r#"{{"id":"{}","behavior":"allow","answers":{{"Which?":"A"}}}}"#, of("AskUserQuestion"));
@@ -3224,7 +3224,7 @@ async fn a_request_whose_client_went_away_does_not_keep_the_item_blocked() {
     let call = ask_permission(&w, "/api/mcp/app/T-92-perm?chat=true", serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
     waiting_requests(&w, "app/T-92-perm", 1).await;
     call.abort();
-    eventually("the request is dropped and the block lifted", || workitem_ui::permissions::requests(&w.state, "app/T-92-perm").is_empty() && ["working", "ok"].contains(&status_of(&w, "T-92-perm").as_str())).await;
+    eventually("the request is dropped and the block lifted", || workload::permissions::requests(&w.state, "app/T-92-perm").is_empty() && ["working", "ok"].contains(&status_of(&w, "T-92-perm").as_str())).await;
 }
 
 #[tokio::test]
@@ -3242,7 +3242,7 @@ async fn a_cancelled_request_lifts_the_block_and_the_earlier_status_comes_back()
     assert_eq!(mcp_at(&w, "/api/mcp/app/T-94-perm?chat=true", cancel).await.0, StatusCode::ACCEPTED);
     let (_, error) = call.await.unwrap();
     assert!(error, "the cancelled call ends");
-    assert!(workitem_ui::permissions::requests(&w.state, "app/T-94-perm").is_empty());
+    assert!(workload::permissions::requests(&w.state, "app/T-94-perm").is_empty());
     assert_eq!(status_of(&w, "T-94-perm"), "waiting: CI", "the status the request replaced");
 }
 
@@ -3285,7 +3285,7 @@ async fn only_chat_sessions_get_the_permission_tool() {
     assert_eq!(names(reply).last().map(String::as_str), Some("permission"));
     let (text, error) = tool(&w, "T-93-perm", "permission", serde_json::json!({ "tool_name": "Bash", "input": {} })).await;
     assert!(error && text.contains("only for chat sessions"), "{text}");
-    assert!(workitem_ui::permissions::requests(&w.state, "app/T-93-perm").is_empty());
+    assert!(workload::permissions::requests(&w.state, "app/T-93-perm").is_empty());
 }
 
 #[tokio::test]

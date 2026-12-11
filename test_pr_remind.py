@@ -6,7 +6,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PATH = os.path.join(HERE, "skills/workitem-pipeline/watch/pr-remind")
+PATH = os.path.join(HERE, "skills/workload/watch/pr-remind")
 loader = importlib.machinery.SourceFileLoader("pr_remind", PATH)
 spec = importlib.util.spec_from_loader("pr_remind", loader)
 pr = importlib.util.module_from_spec(spec)

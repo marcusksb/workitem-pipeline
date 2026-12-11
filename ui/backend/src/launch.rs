@@ -169,7 +169,7 @@ async fn launch(state: &AppState, session: &str, workspace: &Workspace, scope: S
     }
     if let Some((folder, record)) = run {
         if let Err(e) = crate::runs::append(&folder, &record) {
-            eprintln!("workitem-ui: {}: {e}", folder.join("runs.jsonl").display());
+            eprintln!("workload: {}: {e}", folder.join("runs.jsonl").display());
         }
     }
     Ok(())
@@ -244,7 +244,7 @@ fn model_args(kind: AgentKind, model: &str) -> Vec<OsString> {
 
 /// The plugin or extension of `kind` that reports waiting and runs the planning guards.
 fn glue(state: &AppState, kind: AgentKind) -> PathBuf {
-    state.skills_dir.join("workitem-pipeline/agents").join(kind.name()).join("workitem-notify.ts")
+    state.skills_dir.join("workload/agents").join(kind.name()).join("workitem-notify.ts")
 }
 
 /// Config that opencode merges over the user's own: the glue plugin, the item's MCP server, and
@@ -253,7 +253,7 @@ fn glue(state: &AppState, kind: AgentKind) -> PathBuf {
 /// prompt for it shows as blocked. The env reaches tmux in argv, so the MCP token is only named:
 /// opencode reads it from its 0600 file (`{file:...}`).
 fn opencode_config(state: &AppState, launch: &Launch) -> Result<String, String> {
-    let pipeline = state.skills_dir.join("workitem-pipeline");
+    let pipeline = state.skills_dir.join("workload");
     let plugin = pipeline.join("agents/opencode/workitem-notify.ts");
     let mut allowed: Vec<PathBuf> = launch.dirs.to_vec();
     allowed.push(pipeline.clone());
@@ -269,7 +269,7 @@ fn opencode_config(state: &AppState, launch: &Launch) -> Result<String, String> 
     if launch.plan {
         // The guard covers edit tools only, so a shell command asks first, as in Claude's
         // planning sessions; the record's own helper runs without asking.
-        let note = state.skills_dir.join("workitem-pipeline/bin/workitem-plan-note");
+        let note = state.skills_dir.join("workload/bin/workitem-plan-note");
         config["permission"]["bash"] = json!({ "*": "ask", format!("python3 {}*", note.display()): "allow" });
     }
     if let Some(mcp) = launch.mcp {
@@ -492,7 +492,7 @@ fn add_turn_end_hook(state: &AppState, settings: &mut serde_json::Value) {
 /// An item session's `--settings`: the bundled `hooks.json`, and for a chat session the same
 /// inline with the turn-end hook added.
 fn item_settings(state: &AppState, chat: bool) -> Result<OsString, String> {
-    let path = state.skills_dir.join("workitem-pipeline/hooks.json");
+    let path = state.skills_dir.join("workload/hooks.json");
     if !chat {
         return Ok(path.into());
     }
@@ -516,7 +516,7 @@ fn create_settings(state: &AppState) -> String {
 }
 
 fn bin_script(state: &AppState, name: &str) -> String {
-    state.skills_dir.join("workitem-pipeline/bin").join(name).display().to_string()
+    state.skills_dir.join("workload/bin").join(name).display().to_string()
 }
 
 /// A hook entry that runs bundled script `name` with `args`.
@@ -668,7 +668,7 @@ fn item_protocol(state: &AppState, session: &str) -> String {
 
 /// `workitem-move` of the skills folder the backend uses.
 fn move_command(state: &AppState) -> PathBuf {
-    state.skills_dir.join("workitem-pipeline/bin/workitem-move")
+    state.skills_dir.join("workload/bin/workitem-move")
 }
 
 /// The `SKILL.md` of handler `name` for an item on `board`. The first of these wins: the board's
@@ -939,8 +939,8 @@ pub fn fix_board_prompt(state: &AppState, workspace: &Workspace, board: &str, er
         "Fix the configuration of board {board} of the workitem workspace {dir}. Its file is {file}.\n\
 The web UI reports:\n{found}\n\
 Skills and watch scripts resolve from the board's folder (boards/{board}/skills, boards/{board}/watch), then the workspace's \
-(skills, watch), then the bundled folder {bundled} (its workitem-pipeline/watch for scripts). The bundled skills are usually \
-symlinks that install.sh of the workitem-pipeline repo creates; a missing one there means it was not re-run.\n\
+(skills, watch), then the bundled folder {bundled} (its workload/watch for scripts). The bundled skills are usually \
+symlinks that install.sh of the workload repo creates; a missing one there means it was not re-run.\n\
 Find the cause of each problem and fix it: create or link the missing file, or correct the name in the board file. \
 Do not change workitems. When the right fix is unclear (a typo or a skill still to write), explain the options here and ask.\n\
 The web UI re-checks the board every few seconds, so the problems disappear from the board once fixed.\n\
@@ -996,7 +996,7 @@ mod tests {
         let store = config::Store::open(dir.path().join("home"), None).unwrap();
         let mut state = AppState::new(store, 1);
         state.skills_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills");
-        assert!(item_settings(&state, false).unwrap().to_string_lossy().ends_with("workitem-pipeline/hooks.json"), "a terminal session keeps the file");
+        assert!(item_settings(&state, false).unwrap().to_string_lossy().ends_with("workload/hooks.json"), "a terminal session keeps the file");
         let chat: serde_json::Value = serde_json::from_str(&item_settings(&state, true).unwrap().to_string_lossy()).unwrap();
         assert!(chat["hooks"]["Notification"].is_array() && chat["permissions"]["allow"][0] == "mcp__workitem", "the item's own settings stay: {chat}");
         assert!(chat["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("workitem-notify' --turn-end"), "{chat}");
@@ -1032,7 +1032,7 @@ mod tests {
         let place = place(workspace, "dev");
         let repo = Path::new("/r/proj");
         let (_dir, state) = bundled_state();
-        let mv = format!("python3 {} <workitem file> <stage>", state.skills_dir.join("workitem-pipeline/bin/workitem-move").display());
+        let mv = format!("python3 {} <workitem file> <stage>", move_command(&state).display());
         for prompt in fixer_prompts(&state, &place, repo).into_iter().chain([session_prompt(&state, &place), brief_prompt(&state, &place)]) {
             assert!(prompt.contains(want), "missing workitem path in: {prompt}");
             assert!(prompt.contains("/r/proj"), "missing repo in: {prompt}");

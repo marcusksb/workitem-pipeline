@@ -4,7 +4,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BIN = os.path.join(HERE, "skills/workitem-pipeline/bin")
+BIN = os.path.join(HERE, "skills/workload/bin")
 sys.path.insert(0, BIN)
 import workitem_pr as prs  # noqa: E402
 
