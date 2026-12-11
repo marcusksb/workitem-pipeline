@@ -145,7 +145,7 @@ function UserBubble({ text, pending }: { text: string; pending?: boolean }) {
     return (
       <div className="flex justify-end" data-testid="requested-command">
         <div
-          title={pending ? "Sent; waiting for the agent to pick it up" : "You asked the agent to run this with its Bash tool"}
+          title={pending ? `${command}\nSent; waiting for the agent to pick it up` : command}
           className={cn("flex max-w-[85%] min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-[13px]", pending && "opacity-60")}
         >
           <span className="font-semibold">Bash</span>
