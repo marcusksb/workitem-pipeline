@@ -20,6 +20,7 @@ describe("blockedNotification", () => {
     const first = blockedNotification(a);
     expect(first.title).toBe("Workitem blocked (app)");
     expect(first.options.body).toBe("a: blocked: one");
+    expect(first.options.renotify).toBe(true);
     expect(blockedNotification({ ...a, agent_status: "blocked: two" }).options.tag).toBe(first.options.tag);
     expect(blockedNotification(item({ workspace: "app", dir: "b" })).options.tag).not.toBe(first.options.tag);
   });
