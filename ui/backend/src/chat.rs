@@ -101,8 +101,13 @@ impl Chat {
                 file.write_all(b"\n").map_err(fail(&output))?;
             }
         }
-        // Tells the chat a new process starts: a turn cut off by the last one's end is not running.
-        file.write_all(format!("{}\n", json!({ "type": "session_start" })).as_bytes()).map_err(fail(&output))?;
+        // Tells the chat a new process starts: a turn cut off by the last one's end is not running,
+        // and the first message that waits in `next` shows as sent until Claude echoes it.
+        let start = match message {
+            Some(message) => json!({ "type": "session_start", "queued": message }),
+            None => json!({ "type": "session_start" }),
+        };
+        file.write_all(format!("{start}\n").as_bytes()).map_err(fail(&output))?;
         Ok(())
     }
 }
@@ -342,8 +347,8 @@ mod tests {
         chat.prepare(Some("first"), Some("hi")).unwrap();
         assert_eq!(fs::read_to_string(chat.input()).unwrap(), format!("{}\n", user_line("first")));
         assert_eq!(fs::read_to_string(chat.next()).unwrap(), format!("{}\n", user_line("hi")), "the message waits for the first turn's end");
+        assert_eq!(fs::read_to_string(chat.output()).unwrap(), "{\"type\":\"session_start\",\"queued\":\"hi\"}\n", "each start is marked, with the message that waits");
         let start = "{\"type\":\"session_start\"}\n";
-        assert_eq!(fs::read_to_string(chat.output()).unwrap(), start, "each start is marked");
         fs::write(chat.output(), "old\n").unwrap();
         append(&chat.input(), "second").unwrap();
         chat.prepare(None, None).unwrap();
