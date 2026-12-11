@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, showsBlockedBar, waitsForNextMessage, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
+import { agentLine, alertsFor, blockedNotification, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, showsBlockedBar, waitsForNextMessage, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -11,6 +11,18 @@ describe("newlyBlocked", () => {
     const fresh = item({ dir: "fresh", agent_status: "blocked: c" });
     const seen = new Set([blockedKey(old), blockedKey({ ...changed, agent_status: "blocked: a" })]);
     expect(newlyBlocked(seen, [old, changed, fresh, item({ dir: "ok" })]).map((i) => i.dir)).toEqual(["changed", "fresh"]);
+  });
+});
+
+describe("blockedNotification", () => {
+  it("keeps the title and body, and tags by item so a newer block replaces the open one", () => {
+    const a = item({ workspace: "app", dir: "a", agent_status: "blocked: one" });
+    const first = blockedNotification(a);
+    expect(first.title).toBe("Workitem blocked (app)");
+    expect(first.options.body).toBe("a: blocked: one");
+    expect(first.options.renotify).toBe(true);
+    expect(blockedNotification({ ...a, agent_status: "blocked: two" }).options.tag).toBe(first.options.tag);
+    expect(blockedNotification(item({ workspace: "app", dir: "b" })).options.tag).not.toBe(first.options.tag);
   });
 });
 
