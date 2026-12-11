@@ -3472,3 +3472,51 @@ async fn a_session_moves_between_chat_and_terminal_as_one_run() {
     let items = state(&w, "items").await;
     assert!(!items.contains(r#""switch_to":""#), "{items}");
 }
+
+async fn upload(w: &World, workspace: &str, content_type: &str, body: Vec<u8>, cookie: bool) -> (StatusCode, String) {
+    let mut request = Request::post(format!("/api/workspaces/{workspace}/attachments"))
+        .header(header::HOST, format!("127.0.0.1:{}", w.state.port))
+        .header(header::CONTENT_TYPE, content_type);
+    if cookie {
+        request = request.header(header::COOKIE, format!("wi_session={}", w.token));
+    }
+    let response = router(w.state.clone()).oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
+    let status = response.status();
+    (status, String::from_utf8_lossy(&response.into_body().collect().await.unwrap().to_bytes()).into_owned())
+}
+
+#[tokio::test]
+async fn a_pasted_image_is_saved_in_the_workspace_and_its_path_returned() {
+    let w = world();
+    let png = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+    let (status, body) = upload(&w, "app", "image/png", png.clone(), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = PathBuf::from(serde_json::from_str::<serde_json::Value>(&body).unwrap()["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), w.ws.join("attachments"));
+    assert_eq!(path.extension().unwrap(), "png");
+    assert_eq!(fs::read(&path).unwrap(), png);
+
+    assert_eq!(upload(&w, "app", "text/plain", b"hi".to_vec(), true).await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(upload(&w, "app", "image/png", vec![], true).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(upload(&w, "nope", "image/png", png.clone(), true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(upload(&w, "app", "image/png", png, false).await.0, StatusCode::UNAUTHORIZED);
+    let big = vec![0u8; 20 * 1024 * 1024 + 1];
+    assert_eq!(upload(&w, "app", "image/png", big, true).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn removing_an_item_deletes_the_images_no_other_item_lists() {
+    let w = world();
+    let images = w.ws.join("attachments");
+    fs::create_dir_all(&images).unwrap();
+    for name in ["a1.png", "b2.png"] {
+        fs::write(images.join(name), "x").unwrap();
+    }
+    write_item(&w.ws, "T-13-own", "analyze", "attachments: a1.png, b2.png\n");
+    write_item(&w.ws, "T-14-split", "analyze", "attachments: b2.png\n");
+
+    let (status, _) = post(&w, "/api/workitems/app/T-13-own/remove", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!images.join("a1.png").exists(), "its own image is deleted");
+    assert!(images.join("b2.png").exists(), "an image another item lists stays");
+}

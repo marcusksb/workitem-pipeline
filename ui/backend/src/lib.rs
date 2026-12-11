@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod api;
 pub mod artifacts;
+pub mod attachments;
 pub mod auth;
 pub mod bkt;
 pub mod chat;
@@ -26,6 +27,7 @@ pub mod workitem;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use axum::{
+    extract::DefaultBodyLimit,
     middleware,
     routing::{delete, get, post, put},
     Router,
@@ -152,6 +154,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/plans/{workspace}/{id}", get(plans::plan).delete(plans::delete))
         .route("/api/plans/{workspace}/{id}/resume", post(plans::resume))
         .route("/api/workspaces/{workspace}/plans", post(plans::create))
+        .route(
+            "/api/workspaces/{workspace}/attachments",
+            post(attachments::upload).layer(DefaultBodyLimit::max(attachments::MAX_BYTES)),
+        )
         .route("/ws/terminal/{workspace}/{dir}", get(terminal::attach_item))
         .route("/ws/session/{workspace}/{name}", get(terminal::attach_agent))
         .route("/ws/chat/{workspace}/{dir}", get(chat::item_stream))

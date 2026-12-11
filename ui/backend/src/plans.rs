@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     api::ApiError,
+    attachments,
     config::{Agent, AgentKind, Workspace},
     launch::{self, Conversation},
     tmux,
@@ -214,7 +215,8 @@ pub fn uuid() -> String {
 }
 
 fn topic(input: &str) -> String {
-    let line = input.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    // A pasted image is an `Image: <path>` line (decision 119), not a topic.
+    let line = input.lines().map(str::trim).find(|line| !line.is_empty() && !line.starts_with("Image: ")).unwrap_or("Pasted image");
     match line.char_indices().nth(TOPIC_MAX - 1) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.to_string(),
@@ -267,8 +269,10 @@ pub async fn create(
     let folder = folder(&workspace.dir);
     let path = folder.join(format!("{id}.md"));
     let text = format!(
-        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n---\n\n## Prompt\n\n{input}\n",
+        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n{field}: {images}\n---\n\n## Prompt\n\n{input}\n",
         topic = topic(input),
+        field = attachments::FIELD,
+        images = attachments::named(&workspace.dir, input).join(", "),
         kind = agent.kind.name(),
         created = now(),
     );
@@ -330,8 +334,10 @@ pub async fn delete(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
     if tmux::named(&sessions, &workspace, &session).is_some() {
         tmux::kill(state.tmux_socket.as_deref(), &session).await;
     }
+    let images = fs::read_to_string(&path).ok().and_then(|text| frontmatter(&text).remove(attachments::FIELD)).unwrap_or_default();
     fs::remove_file(&path).map_err(internal)?;
     let _ = fs::remove_dir_all(crate::chat::plan_dir(&workspace.dir, &id));
+    attachments::release(&workspace.dir, &images);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -359,6 +365,8 @@ mod tests {
     fn topic_is_the_first_line_capped() {
         assert_eq!(topic("\n  How to split auth?\nmore"), "How to split auth?");
         assert_eq!(topic(&"ä".repeat(200)).chars().count(), TOPIC_MAX);
+        assert_eq!(topic("Image: /w/attachments/a.png\nWhy this?"), "Why this?");
+        assert_eq!(topic("Image: /w/attachments/a.png"), "Pasted image");
     }
 
     #[test]

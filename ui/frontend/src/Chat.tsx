@@ -4,6 +4,8 @@ import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
 import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, requestedCommand, runRequest, typedCommand, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
+import { Attachments } from "./Composer";
+import { canSendWith, useImagePaste, withImages } from "./imagePaste";
 import { IconArrowUp, IconStop } from "./icons";
 import { chatLinks } from "./markdownLinks";
 import { ErrorText, prose } from "./parts";
@@ -133,7 +135,7 @@ export function Chat({ target }: { target: ChatTarget }) {
         )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <Composer draftKey={key} running={running} model={state.model} onSend={send} onStop={() => void stop()} />
+      <Composer draftKey={key} workspace={target.workspace} running={running} model={state.model} onSend={send} onStop={() => void stop()} />
     </div>
   );
 }
@@ -397,9 +399,12 @@ function QuestionCard({
 }
 
 /** The input: Enter sends, Shift+Enter makes a newline, and it grows with its text. */
-function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: string; running: boolean; model?: string; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
+function Composer({ draftKey, workspace, running, model, onSend, onStop }: { draftKey: string; workspace: string; running: boolean; model?: string; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
+  const pasted = useImagePaste(workspace);
+  // Set from Send until the message is accepted, so a second Enter cannot send the same images again.
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     if (text) drafts.set(draftKey, text);
     else drafts.delete(draftKey);
@@ -420,11 +425,18 @@ function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: stri
   const submit = () => {
     const sent = text.trim();
     // While a turn runs, Stop replaces Send and Enter sends nothing.
-    if (!sent || running) return;
+    if (!canSendWith(text, pasted.images.length, running || sending, pasted.uploading)) return;
     setText("");
-    // A message that was not sent comes back, unless the human already typed another.
-    const command = typedCommand(sent);
-    void onSend(command ? runRequest(command) : sent).then((ok) => ok || setText((current) => current || sent));
+    setSending(true);
+    // A message that was not sent comes back, unless the human already typed another; its images stay until it is sent,
+    // and images pasted meanwhile stay for the next message.
+    const command = pasted.images.length ? null : typedCommand(sent);
+    const ids = pasted.images.map((i) => i.id);
+    void onSend(command ? runRequest(command) : withImages(sent, pasted.paths)).then((ok) => {
+      setSending(false);
+      if (ok) pasted.remove(...ids);
+      else setText((current) => current || sent);
+    });
   };
   const round = "grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40";
   // Styled like the plan composer: a floating card, the text on top, a row with the model and a round button below.
@@ -438,12 +450,14 @@ function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: stri
         placeholder="Message the agent (Enter sends, Shift+Enter for a new line)"
         className="min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground"
         onChange={(event) => setText(event.target.value)}
+        onPaste={pasted.onPaste}
         onKeyDown={(event) => {
           if (inputKey(event.nativeEvent) !== "send") return;
           event.preventDefault();
           submit();
         }}
       />
+      <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} disabled={sending} />
       <div className="flex items-center gap-2">
         <p className="flex-1 truncate px-1.5 text-[13px] leading-snug text-muted-foreground">{model && `Model: ${model}`}</p>
         {running ? (
@@ -451,7 +465,7 @@ function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: stri
             <IconStop />
           </button>
         ) : (
-          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!text.trim()} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
+          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!canSendWith(text, pasted.images.length, sending, pasted.uploading)} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
             <IconArrowUp />
           </button>
         )}
