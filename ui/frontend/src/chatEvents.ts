@@ -213,9 +213,9 @@ export function bangCommands(text: string): string[] {
 /** The message that makes Claude run `command` through its Bash tool: a headless session has no `!` mode (decision 108). */
 export const runRequest = (command: string) => `Run this command with the Bash tool and show me the output:\n\n${command}`;
 
-/** The command of a message typed as `!cmd` or `! cmd` (one line, or lines continued with `\`): a headless session has no `!` mode, so the text would reach Claude as a chat message and nothing would run (decision 114). */
+/** The command of a message typed as `!cmd` or `! cmd` (one line, or lines continued with `\`; not `!!...`, which is emphasis): a headless session has no `!` mode, so the text would reach Claude as a chat message and nothing would run (decision 114). */
 export function typedCommand(text: string): string | null {
-  const match = /^![ \t]*(\S[^\n]*)$/.exec(text.trim().replace(/[ \t]*\\\n[ \t]*/g, " "));
+  const match = /^![ \t]*([^!\s][^\n]*)$/.exec(text.trim().replace(/[ \t]*\\[ \t]*\n[ \t]*/g, " "));
   return match ? match[1].trimEnd() : null;
 }
 
