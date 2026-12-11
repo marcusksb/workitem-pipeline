@@ -55,7 +55,7 @@ impl Place<'_> {
 /// existing or to create, in `WORKITEM_WORKTREE` (decision 80); on a board without a repo it
 /// starts in the item folder with the workspace and every board's repo added. A workspace session
 /// starts in the workspace folder with every board's repo added. `message` is the human's first
-/// message (decision 118): it ends a terminal session's prompt and is the second input line of a
+/// message (decision 119): it ends a terminal session's prompt and is the second input line of a
 /// chat session, so both are in place before the agent starts.
 pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: &str, message: Option<&str>, model_override: Option<&str>) -> Result<(), String> {
     launch(state, session, workspace, scope, Some(prompt), message, model_override, None).await
@@ -393,6 +393,22 @@ fn add_dirs(dirs: &[PathBuf]) -> Vec<OsString> {
     std::iter::once("--add-dir".into()).chain(dirs.iter().map(|d| d.clone().into_os_string())).collect()
 }
 
+/// The claude-artifacts tools the publishing session may call without asking (decision 118).
+const PUBLISH_TOOLS: &str = "mcp__claude-artifacts__guide,mcp__claude-artifacts__publish_files,mcp__claude-artifacts__list_files,mcp__claude-artifacts__get_artifact,Read(./**),ToolSearch";
+
+/// Starts the interactive Claude that publishes a chat session's artifact (decision 118) in `cwd`,
+/// the item folder: Claude, since only it has the artifact tools, through the workspace's command
+/// when its agent is Claude. Writing its result file `result` in `cwd` and the artifact tools it
+/// needs are allowed (any other edit would ask), and shell commands are refused. `--tools` would hide the artifact server,
+/// so the other tools stay and would ask. `--` ends the tool lists before the prompt.
+pub async fn spawn_publisher(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, model: &str, prompt: &str, result: &str) -> Result<(), String> {
+    let agent = Some(state.store.agent_for(workspace)).filter(|a| a.kind == AgentKind::Claude).unwrap_or(Agent { kind: AgentKind::Claude, command: None });
+    let program = program(state, &agent)?;
+    let allowed = format!("{PUBLISH_TOOLS},Edit(./{result})");
+    let args: Vec<OsString> = ["--model", model, "--allowedTools", &allowed, "--disallowedTools", "Bash", "--"].map(OsString::from).into();
+    start(state, session, workspace, cwd, &[], &program, &args, Some(prompt), None, None, None).await
+}
+
 /// The agent conversation of a planning session: a new one, with the id the launcher picked for
 /// kinds that take one (Claude, pi), or the recorded one to resume.
 pub enum Conversation<'a> {
@@ -506,7 +522,7 @@ fn item_settings(state: &AppState, chat: bool) -> Result<OsString, String> {
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut settings: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     add_turn_end_hook(state, &mut settings);
-    // The next turn (a message queued while a turn ran included, decision 118) works again.
+    // The next turn (a message queued while a turn ran included, decision 119) works again.
     settings["hooks"]["UserPromptSubmit"] = hook(state, "workitem-notify", " --turn-start");
     Ok(settings.to_string().into())
 }
