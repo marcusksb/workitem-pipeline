@@ -1,8 +1,6 @@
 //! Images pasted into the chat, New workitem and plan inputs (decision 119): saved as files in the
 //! workspace, so every kind of session can read them by path.
 
-use std::fs;
-
 use axum::{
     body::Bytes,
     extract::{Path as UrlPath, State},
@@ -43,9 +41,9 @@ pub async fn upload(
     }
     let folder = workspace.dir.join("attachments");
     let internal = |e: std::io::Error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-    fs::create_dir_all(&folder).map_err(internal)?;
+    tokio::fs::create_dir_all(&folder).await.map_err(internal)?;
     let path = folder.join(format!("{}.{ext}", uuid()));
-    fs::write(&path, &body).map_err(internal)?;
+    tokio::fs::write(&path, &body).await.map_err(internal)?;
     Ok(Json(json!({ "path": path })))
 }
 

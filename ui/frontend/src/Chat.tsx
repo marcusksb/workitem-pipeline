@@ -403,6 +403,8 @@ function Composer({ draftKey, workspace, running, model, onSend, onStop }: { dra
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
   const pasted = useImagePaste(workspace);
+  // Set from Send until the message is accepted, so a second Enter cannot send the same images again.
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     if (text) drafts.set(draftKey, text);
     else drafts.delete(draftKey);
@@ -423,13 +425,16 @@ function Composer({ draftKey, workspace, running, model, onSend, onStop }: { dra
   const submit = () => {
     const sent = text.trim();
     // While a turn runs, Stop replaces Send and Enter sends nothing.
-    if (!canSendWith(text, pasted.images.length, running, pasted.uploading)) return;
+    if (!canSendWith(text, pasted.images.length, running || sending, pasted.uploading)) return;
     setText("");
-    // A message that was not sent comes back, unless the human already typed another; its images stay until it is sent.
+    setSending(true);
+    // A message that was not sent comes back, unless the human already typed another; its images stay until it is sent,
+    // and images pasted meanwhile stay for the next message.
     const command = pasted.images.length ? null : typedCommand(sent);
-    const paths = pasted.paths;
-    void onSend(command ? runRequest(command) : withImages(sent, paths)).then((ok) => {
-      if (ok) pasted.clear();
+    const ids = pasted.images.map((i) => i.id);
+    void onSend(command ? runRequest(command) : withImages(sent, pasted.paths)).then((ok) => {
+      setSending(false);
+      if (ok) pasted.remove(...ids);
       else setText((current) => current || sent);
     });
   };
@@ -460,7 +465,7 @@ function Composer({ draftKey, workspace, running, model, onSend, onStop }: { dra
             <IconStop />
           </button>
         ) : (
-          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!canSendWith(text, pasted.images.length, false, pasted.uploading)} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
+          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!canSendWith(text, pasted.images.length, sending, pasted.uploading)} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
             <IconArrowUp />
           </button>
         )}

@@ -26,8 +26,8 @@ describe("canSendWith", () => {
 });
 
 describe("imageFiles", () => {
-  it("keeps image files only", () => {
-    const files = [new File([""], "a.png", { type: "image/png" }), new File([""], "b.txt", { type: "text/plain" })];
+  it("keeps the image types the backend saves only", () => {
+    const files = [new File([""], "a.png", { type: "image/png" }), new File([""], "b.txt", { type: "text/plain" }), new File([""], "c.tiff", { type: "image/tiff" })];
     expect(imageFiles(files as unknown as FileList).map((f) => f.name)).toEqual(["a.png"]);
     expect(imageFiles(null)).toEqual([]);
   });

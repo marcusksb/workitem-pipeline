@@ -16,8 +16,11 @@ export function withImages(text: string, paths: string[]): string {
 export const canSendWith = (text: string, images: number, busy: boolean, uploading: boolean) =>
   !busy && !uploading && (text.trim().length > 0 || images > 0);
 
-/** The image files of a paste. */
-export const imageFiles = (files: FileList | null | undefined): File[] => Array.from(files ?? []).filter((f) => f.type.startsWith("image/"));
+/** The image types the backend saves (`attachments.rs`). */
+const accepted = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/** The image files of a paste that can be attached. */
+export const imageFiles = (files: FileList | null | undefined): File[] => Array.from(files ?? []).filter((f) => accepted.includes(f.type));
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -66,10 +69,10 @@ export function useImagePaste(workspace: string | undefined) {
     }
   };
 
-  const remove = (id: number) => {
-    const gone = images.find((i) => i.id === id);
-    if (gone) URL.revokeObjectURL(gone.preview);
-    setImages((all) => all.filter((i) => i.id !== id));
+  /** Drops the given images, keeping any pasted since. */
+  const remove = (...ids: number[]) => {
+    live.current.filter((i) => ids.includes(i.id)).forEach((i) => URL.revokeObjectURL(i.preview));
+    setImages((all) => all.filter((i) => !ids.includes(i.id)));
   };
 
   return { images, paths: images.map((i) => i.path), uploading: uploading > 0, error, onPaste, remove, clear };

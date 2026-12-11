@@ -214,7 +214,8 @@ pub fn uuid() -> String {
 }
 
 fn topic(input: &str) -> String {
-    let line = input.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    // A pasted image is an `Image: <path>` line (decision 119), not a topic.
+    let line = input.lines().map(str::trim).find(|line| !line.is_empty() && !line.starts_with("Image: ")).unwrap_or("Pasted image");
     match line.char_indices().nth(TOPIC_MAX - 1) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.to_string(),
@@ -359,6 +360,8 @@ mod tests {
     fn topic_is_the_first_line_capped() {
         assert_eq!(topic("\n  How to split auth?\nmore"), "How to split auth?");
         assert_eq!(topic(&"ä".repeat(200)).chars().count(), TOPIC_MAX);
+        assert_eq!(topic("Image: /w/attachments/a.png\nWhy this?"), "Why this?");
+        assert_eq!(topic("Image: /w/attachments/a.png"), "Pasted image");
     }
 
     #[test]

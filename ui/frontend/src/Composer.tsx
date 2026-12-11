@@ -85,7 +85,8 @@ export function ComposerText({ value, onChange, placeholder, label = placeholder
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={submitOnEnter}
-      onPaste={onPaste}
+      // Read-only while the form is being sent: a paste then would upload an image nothing sends.
+      onPaste={readOnly ? undefined : onPaste}
       placeholder={placeholder}
       aria-label={label}
       readOnly={readOnly}
