@@ -297,7 +297,8 @@ async fn follow(mut socket: WebSocket, chat: Chat, state: Shared, key: String, w
                         return;
                     }
                 }
-                if at_end && !caught_up {
+                // A half-written last line (Claude is still writing it) is not history yet.
+                if at_end && pending.is_empty() && !caught_up {
                     caught_up = true;
                     if socket.send(Message::Text(json!({ "type": "workload_live", "conversation": chat.id }).to_string().into())).await.is_err() {
                         return;

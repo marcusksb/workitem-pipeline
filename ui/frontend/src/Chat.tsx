@@ -57,6 +57,8 @@ export function Chat({ target }: { target: ChatTarget }) {
         queue = [];
         setState(emptyChat);
         setError(undefined);
+        // A message queued before the run was known may belong to the socket that closed: this one can follow another run.
+        setQueued((queued) => (queued && !queued.failed && queued.conversation === undefined ? { ...queued, failed: true } : queued));
       };
       socket.onmessage = (event) => {
         if (typeof event.data !== "string") return;
@@ -471,7 +473,8 @@ function Composer({
   const submit = () => {
     const sent = text.trim();
     // While a turn runs, Enter queues one message (it goes out when the turn ends; it replaces one not sent); Stop stays the button.
-    if (!sent || (running && queued && !queued.failed)) return;
+    // While one waits, Enter does nothing, so messages go out in the order they were typed.
+    if (!sent || (queued && !queued.failed)) return;
     setText("");
     if (running) return onQueue(sent);
     // A message that was not sent comes back, unless the human already typed another.
