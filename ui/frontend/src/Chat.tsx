@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
-import { answerMessage, applyLine, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
 import { IconArrowUp, IconStop } from "./icons";
 import { chatLinks } from "./markdownLinks";
 import { ErrorText, prose } from "./parts";
@@ -37,7 +37,7 @@ export function Chat({ target }: { target: ChatTarget }) {
       frame = 0;
       const lines = queue;
       queue = [];
-      setState((state) => lines.reduce(applyLine, state));
+      setState((state) => applyLines(state, lines));
     };
     const connect = () => {
       socket = new WebSocket(chatSocketUrl(JSON.parse(key) as ChatTarget));
@@ -86,6 +86,10 @@ export function Chat({ target }: { target: ChatTarget }) {
     [key],
   );
 
+  // Stable, so a memoized TurnView re-renders only for a turn that changed.
+  const onRun = useCallback((command: string) => void send(runRequest(command)), [send]);
+  const onAnswer = useCallback((answers: Record<string, string>) => void send(answerMessage(answers)), [send]);
+
   const stop = async () => {
     try {
       await chatApi.interrupt(target);
@@ -109,10 +113,10 @@ export function Chat({ target }: { target: ChatTarget }) {
             key={index}
             turn={turn}
             first={index === 0}
-            running={running}
+            running={turn.kind === "user" ? false : running}
             answerable={index > lastUser && !state.requests.some((request) => turn.kind === "tool" && request.tool_use_id === turn.call.id)}
-            onRun={(command) => void send(runRequest(command))}
-            onAnswer={(answers) => void send(answerMessage(answers))}
+            onRun={onRun}
+            onAnswer={onAnswer}
           />
         ))}
         {state.sent.map((text, index) => (
@@ -148,7 +152,7 @@ function UserBubble({ text, pending }: { text: string; pending?: boolean }) {
   );
 }
 
-function TurnView({
+const TurnView = memo(function TurnView({
   turn,
   first,
   running,
@@ -198,7 +202,7 @@ function TurnView({
   return (
     <div className="max-w-[95%]">
       <div className={cn(prose, "[overflow-wrap:anywhere]")}>
-        <Markdown remarkPlugins={[remarkGfm]} components={chatLinks}>{turn.text}</Markdown>
+        <AssistantText text={turn.text} />
       </div>
       {commands.map((command, index) => (
         <div key={index} className="mt-1.5 flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
@@ -215,7 +219,16 @@ function TurnView({
       ))}
     </div>
   );
-}
+});
+
+/** Assistant markdown, parsed again only when its text changes, not when `running` flips. */
+const AssistantText = memo(function AssistantText({ text }: { text: string }) {
+  return (
+    <Markdown remarkPlugins={[remarkGfm]} components={chatLinks}>
+      {text}
+    </Markdown>
+  );
+});
 
 const pre = "max-h-72 overflow-auto rounded bg-muted px-2 py-1.5 font-mono text-[12.5px] leading-snug whitespace-pre-wrap [overflow-wrap:anywhere]";
 

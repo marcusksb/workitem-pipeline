@@ -52,90 +52,123 @@ function resultText(content: unknown): string {
     .join("\n");
 }
 
-function withTurn(state: ChatState, turn: Turn): ChatState {
-  const tools = turn.kind === "tool" ? { ...state.tools, [turn.call.id]: state.turns.length } : state.tools;
-  return { ...state, turns: [...state.turns, turn], tools };
+// The folding helpers below mutate the draft that `applyLines` made, so a batch of N lines copies the state once.
+// A `Turn` is never mutated: a tool result replaces the turn.
+function addTurn(draft: ChatState, turn: Turn) {
+  if (turn.kind === "tool") draft.tools[turn.call.id] = draft.turns.length;
+  draft.turns.push(turn);
 }
 
-function withResult(state: ChatState, id: string, result: ToolResult): ChatState {
-  const at = state.tools[id];
-  const turn = state.turns[at];
-  if (turn?.kind !== "tool") return state;
-  const turns = state.turns.slice();
-  turns[at] = { kind: "tool", call: { ...turn.call, result } };
-  return { ...state, turns };
+function addResult(draft: ChatState, id: string, result: ToolResult) {
+  const at = draft.tools[id];
+  const turn = draft.turns[at];
+  if (turn?.kind === "tool") draft.turns[at] = { kind: "tool", call: { ...turn.call, result } };
 }
 
 /** A user message of the output: a turn, and no longer pending if it is the echo of one the human sent. */
-function withUser(state: ChatState, text: string): ChatState {
-  const at = state.sent.indexOf(text);
-  const sent = at < 0 ? state.sent : state.sent.filter((_, i) => i !== at);
-  return { ...withTurn(state, { kind: "user", text }), running: true, sent };
+function addUser(draft: ChatState, text: string) {
+  const at = draft.sent.indexOf(text);
+  if (at >= 0) draft.sent = draft.sent.filter((_, i) => i !== at);
+  addTurn(draft, { kind: "user", text });
+  draft.running = true;
 }
 
-function userMessage(state: ChatState, message: Json): ChatState {
+function userMessage(draft: ChatState, message: Json) {
   const content = message.content;
-  if (typeof content === "string") return content.trim() ? withUser(state, content) : state;
-  let next = state;
+  if (typeof content === "string") {
+    if (content.trim()) addUser(draft, content);
+    return;
+  }
   let text = "";
   for (const block of blocks(content)) {
     if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
-      next = withResult(next, block.tool_use_id, { text: resultText(block.content), isError: block.is_error === true });
+      addResult(draft, block.tool_use_id, { text: resultText(block.content), isError: block.is_error === true });
     } else if (block.type === "text" && typeof block.text === "string") {
       text += (text ? "\n" : "") + block.text;
     }
   }
-  return text.trim() ? withUser(next, text) : next;
+  if (text.trim()) addUser(draft, text);
 }
 
-function assistantMessage(state: ChatState, message: Json): ChatState {
-  let next = state;
+function assistantMessage(draft: ChatState, message: Json) {
   for (const block of blocks(message.content)) {
     if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
-      next = withTurn(next, { kind: "assistant", text: block.text });
+      addTurn(draft, { kind: "assistant", text: block.text });
     } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
-      next = withTurn(next, { kind: "tool", call: { id: block.id, name: block.name, input: isObject(block.input) ? block.input : {} } });
+      addTurn(draft, { kind: "tool", call: { id: block.id, name: block.name, input: isObject(block.input) ? block.input : {} } });
     }
   }
-  return next;
 }
 
-/** Folds one line of the output, or one `permission` frame, into the chat. */
-export function applyLine(state: ChatState, line: string): ChatState {
+/** Folds one line into the draft. */
+function foldLine(draft: ChatState, line: string) {
   let event: unknown;
   try {
     event = JSON.parse(line);
   } catch {
-    return state;
+    return;
   }
-  if (!isObject(event)) return state;
+  if (!isObject(event)) return;
   if (event.type === "permission") {
     // A request is never dropped (Claude waits for its answer); an input that is no object shows as empty.
     const requests = Array.isArray(event.requests) ? event.requests.filter(isObject).filter((r) => typeof r.id === "string").map((r) => ({ ...r, input: isObject(r.input) ? r.input : {} })) : [];
-    return { ...state, requests: requests as unknown as PermissionRequest[] };
+    draft.requests = requests as unknown as PermissionRequest[];
+    return;
   }
-  if (event.type === "workload_switch") return withTurn(state, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
+  if (event.type === "workload_switch") return addTurn(draft, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
   // What a subagent says stays inside its tool call.
-  if (event.parent_tool_use_id) return state;
+  if (event.parent_tool_use_id) return;
   // Text Claude Code adds as a user message is not the human's: a loaded skill's instructions,
   // the command a `/loop` wake-up runs, a background task's notification. A wake-up or a
   // notification starts a turn, so it still counts as running.
-  if (event.type === "user" && (event.isSynthetic || event.wakeup_source || event.origin)) return { ...state, running: true };
-  if (event.type === "system" && event.subtype === "init" && typeof event.model === "string") return { ...state, model: event.model };
+  if (event.type === "user" && (event.isSynthetic || event.wakeup_source || event.origin)) {
+    draft.running = true;
+    return;
+  }
+  if (event.type === "system" && event.subtype === "init" && typeof event.model === "string") {
+    draft.model = event.model;
+    return;
+  }
   // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
-  if (event.type === "result") return { ...state, running: false };
+  if (event.type === "result") {
+    draft.running = false;
+    return;
+  }
   // A (re)started session begins with an empty input, so a message it had not read is gone.
-  if (event.type === "session_start") return { ...state, running: false, sent: [] };
-  if (!isObject(event.message)) return state;
-  if (event.type === "user") return userMessage(state, event.message);
-  if (event.type === "assistant") {
-    const next = assistantMessage(state, event.message);
+  if (event.type === "session_start") {
+    draft.running = false;
+    if (draft.sent.length > 0) draft.sent = [];
+    return;
+  }
+  if (!isObject(event.message)) return;
+  if (event.type === "user") userMessage(draft, event.message);
+  else if (event.type === "assistant") {
+    assistantMessage(draft, event.message);
     const model = event.message.model;
     // Claude's own error replies carry the model `<synthetic>`.
-    return typeof model === "string" && model !== "<synthetic>" && model !== next.model ? { ...next, model } : next;
+    if (typeof model === "string" && model !== "<synthetic>") draft.model = model;
   }
-  return state;
 }
+
+/** The draft differs from `state` in something the chat shows. `tools` changes only with `turns`. */
+const differs = (draft: ChatState, state: ChatState) =>
+  draft.running !== state.running ||
+  draft.model !== state.model ||
+  draft.sent !== state.sent ||
+  draft.requests !== state.requests ||
+  draft.turns.length !== state.turns.length ||
+  draft.turns.some((turn, i) => turn !== state.turns[i]);
+
+/** Folds lines of the output, or `permission` frames, into the chat: one copy of the state for the whole batch, never a change to `state`.
+ *  A batch that changes nothing returns `state` itself, so React skips the render. */
+export function applyLines(state: ChatState, lines: string[]): ChatState {
+  const draft: ChatState = { ...state, turns: state.turns.slice(), tools: { ...state.tools } };
+  for (const line of lines) foldLine(draft, line);
+  return differs(draft, state) ? draft : state;
+}
+
+/** Folds one line of the output, or one `permission` frame, into the chat. */
+export const applyLine = (state: ChatState, line: string): ChatState => applyLines(state, [line]);
 
 /** One question of an `AskUserQuestion` call. */
 export type Question = { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] };
