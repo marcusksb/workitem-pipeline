@@ -68,12 +68,14 @@ name, file = os.environ.get("WORKITEM"), os.environ.get("WORKITEM_FILE")
 if not name or not file:
     sys.exit(0)
 
-# A chat session's next turn starts (UserPromptSubmit): the item works again. The value is WAITING_FOR_INPUT below.
+# The turn-end value is also chat.rs::WAITING_FOR_INPUT and boardState.ts::WAITING_FOR_INPUT (decision 113); change all three together.
+WAITING_FOR_INPUT = "blocked: waiting for input"
+
+# A chat session's next turn starts (UserPromptSubmit): the item works again.
 if "--turn-start" in sys.argv[1:]:
-    replace_status(file, "agent_status", lambda s: s == "blocked: waiting for input", "working")
+    replace_status(file, "agent_status", lambda s: s == WAITING_FOR_INPUT, "working")
     sys.exit(0)
 
-# The turn-end value is also chat.rs::WAITING_FOR_INPUT and boardState.ts::WAITING_FOR_INPUT (decision 113); change all three together.
 turn_end = "--turn-end" in sys.argv[1:]
 try:
     kind = "" if turn_end else json.load(sys.stdin).get("notification_type", "")
@@ -81,4 +83,4 @@ except (ValueError, AttributeError):
     kind = ""
 needs_human = kind in ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
 replace_status(file, "agent_status", lambda s: s == "working" or (needs_human and s.startswith("waiting")),
-               "blocked: waiting for input" if turn_end else f"blocked: waiting for input, tmux attach -t wi-{name}")
+               WAITING_FOR_INPUT if turn_end else f"{WAITING_FOR_INPUT}, tmux attach -t wi-{name}")

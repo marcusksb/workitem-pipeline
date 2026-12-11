@@ -8,6 +8,7 @@ import { IconHistory, IconMessage, IconPlay, IconStop, IconTerminalSquare, IconU
 import { ActionBar } from "./parts";
 import { Button } from "@/components/ui/button";
 import { ComposerSend, ComposerText } from "./Composer";
+import { runRequest, typedCommand } from "./chatEvents";
 
 /** A turn runs while the item is `working` or waits on a permission request; moving the session then cuts it off. The terminal may be mid-work too. */
 const switchConfirm = (item: Item) =>
@@ -34,7 +35,10 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
   const [text, setText] = useState("");
   const startSession = (e: FormEvent) => {
     e.preventDefault();
-    if (text.trim() && !busy) void run("Start session", () => api.startSession(item, text).then(() => setText("")));
+    if (!text.trim() || busy) return;
+    // A `!cmd` line runs through the Bash tool, as in the chat composer (decision 116).
+    const command = typedCommand(text);
+    void run("Start session", () => api.startSession(item, command ? runRequest(command) : text).then(() => setText("")));
   };
 
   const canStart = item.approved && item.develops && !item.session && !isBlocked(item);

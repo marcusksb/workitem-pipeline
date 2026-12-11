@@ -810,6 +810,15 @@ async fn a_session_started_with_a_message_hands_it_to_the_agent() {
     .await;
     let blank = fs::read_dir(&logs).unwrap().filter_map(Result::ok).filter_map(|e| fs::read_to_string(e.path()).ok()).find(|t| t.contains("T-17-blank")).unwrap();
     assert!(!blank.contains("first message"), "{blank}");
+    write_item(&w.ws, "T-18-empty", "analyze", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-18-empty/session", "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("stub recorded a prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-18-empty")))
+    })
+    .await;
+    let empty = fs::read_dir(&logs).unwrap().filter_map(Result::ok).filter_map(|e| fs::read_to_string(e.path()).ok()).find(|t| t.contains("T-18-empty")).unwrap();
+    assert!(!empty.contains("first message"), "{empty}");
 }
 
 #[tokio::test]
