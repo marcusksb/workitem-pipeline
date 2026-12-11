@@ -29,6 +29,8 @@ export type ChatState = {
   model?: string;
   /** The stream has replayed the output file up to its end (the `workload_live` frame): what follows is happening now. */
   live: boolean;
+  /** The conversation the stream follows, from the `workload_live` frame. */
+  conversation?: string;
 };
 
 export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {}, sent: [], live: false };
@@ -122,6 +124,7 @@ function foldLine(draft: ChatState, line: string) {
   }
   if (event.type === "workload_live") {
     draft.live = true;
+    if (typeof event.conversation === "string") draft.conversation = event.conversation;
     return;
   }
   if (event.type === "workload_switch") return addTurn(draft, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
@@ -163,6 +166,7 @@ function foldLine(draft: ChatState, line: string) {
 const differs = (draft: ChatState, state: ChatState) =>
   draft.running !== state.running ||
   draft.live !== state.live ||
+  draft.conversation !== state.conversation ||
   draft.model !== state.model ||
   draft.sent !== state.sent ||
   draft.requests !== state.requests ||

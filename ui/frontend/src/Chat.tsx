@@ -13,8 +13,9 @@ import { cn } from "@/lib/utils";
 /** Unsent text per chat (its target as JSON). Switching tabs or items unmounts the chat; the draft waits here until the page reloads. */
 const drafts = new Map<string, string>();
 
-/** The message queued while a turn runs, per chat. Kept here for the same reason as the drafts. `failed`: sending it failed, so it waits for the human. */
-type Queued = { text: string; failed?: boolean };
+/** The message queued while a turn runs, per chat. Kept here for the same reason as the drafts. `conversation`: the run it
+ *  was queued in; `failed`: it was not sent (the send failed, or that run ended), so it waits for the human. */
+type Queued = { text: string; conversation?: string; failed?: boolean };
 const queues = new Map<string, Queued>();
 
 /** What a typed text sends: `!cmd` is a request to run it. */
@@ -75,12 +76,12 @@ export function Chat({ target }: { target: ChatTarget }) {
     };
   }, [key]);
 
-  // Follow the end of the conversation, unless the human scrolled up to read.
   useEffect(() => {
     if (queued) queues.set(key, queued);
     else queues.delete(key);
   }, [key, queued]);
 
+  // Follow the end of the conversation, unless the human scrolled up to read.
   useLayoutEffect(() => {
     const element = list.current;
     if (element && stuck.current) element.scrollTop = element.scrollHeight;
@@ -102,14 +103,23 @@ export function Chat({ target }: { target: ChatTarget }) {
     [key],
   );
 
-  // Stable, so a memoized TurnView re-renders only for a turn that changed.
-  // A message queued during a turn goes out once the turn has ended.
+  // A message queued during a turn goes out once the turn has ended, and only into the run it was queued in.
   useEffect(() => {
-    if (!queued || queued.failed || !flushes(state, true)) return;
+    if (!queued || queued.failed || !state.live) return;
+    if (queued.conversation === undefined) return setQueued({ ...queued, conversation: state.conversation });
+    if (queued.conversation !== state.conversation) return setQueued({ ...queued, failed: true });
+    if (!flushes(state, true)) return;
     setQueued(undefined);
-    void send(outgoing(queued.text)).then((ok) => ok || setQueued({ text: queued.text, failed: true }));
-  }, [state, queued, send]);
+    void send(outgoing(queued.text)).then((ok) => {
+      if (ok) return;
+      // Written here too: after an unmount, setQueued does nothing.
+      const failed = { ...queued, failed: true };
+      queues.set(key, failed);
+      setQueued(failed);
+    });
+  }, [key, state, queued, send]);
 
+  // Stable, so a memoized TurnView re-renders only for a turn that changed.
   const onRun = useCallback((command: string) => void send(runRequest(command)), [send]);
   const onAnswer = useCallback((answers: Record<string, string>) => void send(answerMessage(answers)), [send]);
 
@@ -156,7 +166,7 @@ export function Chat({ target }: { target: ChatTarget }) {
         )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <Composer draftKey={key} running={running} queued={queued} onQueue={(text) => setQueued({ text })} onUnqueue={() => setQueued(undefined)} model={state.model} onSend={send} onStop={() => void stop()} />
+      <Composer draftKey={key} running={running} queued={queued} onQueue={(text) => setQueued({ text, conversation: state.conversation })} onUnqueue={() => setQueued(undefined)} model={state.model} onSend={send} onStop={() => void stop()} />
     </div>
   );
 }
@@ -460,12 +470,17 @@ function Composer({
   }, [text]);
   const submit = () => {
     const sent = text.trim();
-    // While a turn runs, Enter queues one message (it goes out when the turn ends); Stop stays the button.
-    if (!sent || (running && queued)) return;
+    // While a turn runs, Enter queues one message (it goes out when the turn ends; it replaces one not sent); Stop stays the button.
+    if (!sent || (running && queued && !queued.failed)) return;
     setText("");
     if (running) return onQueue(sent);
     // A message that was not sent comes back, unless the human already typed another.
     void onSend(outgoing(sent)).then((ok) => ok || setText((current) => current || sent));
+  };
+  /** Takes the queued message back into the input, before what is typed there. */
+  const unqueue = () => {
+    if (queued) setText((current) => (current ? `${queued.text}\n${current}` : queued.text));
+    onUnqueue();
   };
   const round = "grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40";
   // Styled like the plan composer: a floating card, the text on top, a row with the model and a round button below.
@@ -480,10 +495,7 @@ function Composer({
           <button
             type="button"
             className="shrink-0 cursor-pointer text-muted-foreground underline hover:text-foreground"
-            onClick={() => {
-              setText((current) => current || queued.text);
-              onUnqueue();
-            }}
+            onClick={unqueue}
           >
             Remove
           </button>
@@ -506,7 +518,12 @@ function Composer({
       <div className="flex items-center gap-2">
         <p className="flex-1 truncate px-1.5 text-[13px] leading-snug text-muted-foreground">{model && `Model: ${model}`}</p>
         {running ? (
-          <button type="button" aria-label="Stop" title="Stop" onClick={onStop} className={cn(round, "bg-destructive text-destructive-foreground")}>
+          <button type="button" aria-label="Stop" title="Stop" onClick={() => {
+              // Stop halts the agent, so a queued message must not start the next turn.
+              if (queued && !queued.failed) unqueue();
+              onStop();
+            }}
+            className={cn(round, "bg-destructive text-destructive-foreground")}>
             <IconStop />
           </button>
         ) : (

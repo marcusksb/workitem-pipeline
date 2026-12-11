@@ -3017,7 +3017,9 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     let mut seen: Vec<String> = vec![];
     collect(&mut socket, 5, &mut seen).await.expect("history and the marker that ends it");
     assert!(seen[2].contains("second"), "{seen:?}");
-    assert_eq!(seen[4], r#"{"type":"workload_live"}"#, "the history ends with the live marker: {seen:?}");
+    let marker: serde_json::Value = serde_json::from_str(&seen[4]).unwrap();
+    assert_eq!(marker["type"], "workload_live", "the history ends with the live marker: {seen:?}");
+    assert!(marker["conversation"].as_str().is_some_and(|id| !id.is_empty()), "the marker names the conversation: {seen:?}");
     post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"live"}"#).await;
     collect(&mut socket, 6, &mut seen).await.expect("a line appended later");
     assert!(seen[5].contains("live"), "{seen:?}");

@@ -269,6 +269,8 @@ describe("flushes", () => {
   it("is false before the stream is live, and the marker makes it live", () => {
     expect(emptyChat.live).toBe(false);
     expect(fold(live).live).toBe(true);
+    expect(fold(live).conversation).toBeUndefined();
+    expect(fold({ ...live, conversation: "c1" }).conversation).toBe("c1");
     expect(flushes(fold(user("a"), result), true)).toBe(false);
   });
 
