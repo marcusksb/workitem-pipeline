@@ -140,6 +140,7 @@ async fn serve(state: &AppState, workspace: &Workspace, caller: Caller<'_>, body
         if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
             if let Some(request) = params.get("requestId") {
                 permissions::cancel(state, &workspace.name, &caller.target(), request);
+                artifacts::cancel(state, &workspace.name, &caller.target(), request);
             }
         }
         return StatusCode::ACCEPTED.into_response();
@@ -175,7 +176,7 @@ async fn dispatch(state: &AppState, workspace: &Workspace, caller: &Caller<'_>, 
     match (caller, tool) {
         (Caller::Item { chat: true, .. } | Caller::Plan(_), "permission") => permissions::request(state, workspace, &caller.target(), args, rpc_id).await,
         (Caller::Item { .. }, "permission") => Err("permission is only for chat sessions".into()),
-        (Caller::Item { dir, chat: true }, "publish_artifact") => artifacts::publish(state, workspace, dir, args).await,
+        (Caller::Item { dir, chat: true }, "publish_artifact") => artifacts::publish(state, workspace, dir, args, rpc_id).await,
         (Caller::Item { .. }, "publish_artifact") => Err("publish_artifact is only for chat sessions: use the claude-artifacts tools".into()),
         (Caller::Item { dir, .. }, _) => call(state, workspace, dir, tool, args).await,
         (Caller::Plan(_), _) => Err(format!("unknown tool {tool}")),

@@ -387,7 +387,7 @@ fn add_dirs(dirs: &[PathBuf]) -> Vec<OsString> {
 }
 
 /// The claude-artifacts tools the publishing session may call without asking (decision 118).
-const PUBLISH_TOOLS: &str = "mcp__claude-artifacts__guide,mcp__claude-artifacts__publish_files,mcp__claude-artifacts__list_files,mcp__claude-artifacts__get_artifact,Read,ToolSearch";
+const PUBLISH_TOOLS: &str = "mcp__claude-artifacts__guide,mcp__claude-artifacts__publish_files,mcp__claude-artifacts__list_files,mcp__claude-artifacts__get_artifact,Read(./**),ToolSearch";
 
 /// Starts the interactive Claude that publishes a chat session's artifact (decision 118) in `cwd`,
 /// the item folder: Claude, since only it has the artifact tools, through the workspace's command

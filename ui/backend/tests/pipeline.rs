@@ -22,8 +22,8 @@ const STUB: &str = r#"#!/bin/bash
 repo="$WORKITEM_REPO"
 file="$WORKITEM_FILE"
 { echo "argc=$#"; [ -n "$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" ] && echo "claude_md=$CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"; printf 'last=%s\n' "${@: -1}"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" = --model ] && echo "model=${a[$((i+1))]}"; [ "${a[$i]}" = --session-id ] && echo "session_id=${a[$((i+1))]}"; [ "${a[$i]}" = --resume ] && echo "resume=${a[$((i+1))]}"; [ "${a[$i]}" = --mcp-config ] && echo "mcp=${a[$((i+1))]}"; [ "${a[$i]}" = --settings ] && echo "settings=${a[$((i+1))]}"; [ "${a[$i]}" = --permission-prompt-tool ] && echo "permission_tool=${a[$((i+1))]}"; done; for f in "$@"; do case "$f" in -*) echo "flag=$f" ;; esac; done; [ -n "$GH_TOKEN" ] && echo "gh_token=$GH_TOKEN"; } > "$LOGDIR/args-$(date +%s%N)"
-# Artifact publishing session: writes the result file the prompt names, unless the item folder has `.stub-publish-crash` (exits) or `.stub-publish-trust` (shows the trust prompt).
-case " $* " in *" mcp__claude-artifacts__"*) [ -f .stub-publish-crash ] && exit 0; [ -f .stub-publish-trust ] && { echo ' ❯ 1. Yes, I trust this folder'; sleep 60; exit 0; }; f=$(printf '%s\n' "${@: -1}" | sed -n 's/^Result file: //p'); printf '{"ok":true,"url":"https://claude.ai/artifact/x","slug":"s-1","version":"v-1"}' > "$f"; sleep 60; exit 0 ;; esac
+# Artifact publishing session: writes the result file the prompt names, unless the item folder has `.stub-publish-crash` (exits), `.stub-publish-trust` (shows the trust prompt), `.stub-publish-ask` (shows a permission prompt) or `.stub-publish-hang` (does nothing).
+case " $* " in *" mcp__claude-artifacts__"*) [ -f .stub-publish-crash ] && exit 0; [ -f .stub-publish-trust ] && { echo ' ❯ 1. Yes, I trust this folder'; sleep 60; exit 0; }; [ -f .stub-publish-ask ] && { echo ' 3. No, and tell Claude what to do differently (esc)'; sleep 60; exit 0; }; [ -f .stub-publish-hang ] && { sleep 60; exit 0; }; f=$(printf '%s\n' "${@: -1}" | sed -n 's/^Result file: //p'); printf '{"ok":true,"url":"https://claude.ai/artifact/x","slug":"s-1","version":"v-1"}' > "$f"; sleep 60; exit 0 ;; esac
 # Headless chat session: echoes every input line to stdout, as --replay-user-messages does, and ends on "quit".
 case " $* " in *" --input-format "*) while IFS= read -r line; do printf '%s\n' "$line"; case "$line" in *quit*) exit 0 ;; esac; done; exit 0 ;; esac
 [ -n "$WORKITEM" ] && echo "$PWD|$WORKITEM_REPO|$WORKITEM_WORKTREE" > "$LOGDIR/../cwd-$WORKITEM"
@@ -3150,12 +3150,17 @@ async fn a_terminal_workspace_gets_no_chat_flags_and_no_chat_session() {
 /// A `tools/call` of `permission` at `uri`, as Claude's `--permission-prompt-tool` makes it; resolves
 /// to the tool's text once the call returns.
 fn ask_permission(w: &World, uri: &str, arguments: serde_json::Value) -> tokio::task::JoinHandle<(String, bool)> {
-    let (state, token, uri) = (w.state.clone(), w.token.clone(), uri.to_string());
+    call_in_background(w, uri, "permission", arguments)
+}
+
+/// `tools/call` of `tool` with id 1, left running.
+fn call_in_background(w: &World, uri: &str, tool: &str, arguments: serde_json::Value) -> tokio::task::JoinHandle<(String, bool)> {
+    let (state, token, uri, tool) = (w.state.clone(), w.token.clone(), uri.to_string(), tool.to_string());
     tokio::spawn(async move {
         let request = Request::post(uri)
             .header(header::HOST, format!("127.0.0.1:{}", state.port))
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::from(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "permission", "arguments": arguments } }).to_string()))
+            .body(Body::from(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": arguments } }).to_string()))
             .unwrap();
         let response = router(state).oneshot(request).await.unwrap();
         let reply: serde_json::Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
@@ -3328,6 +3333,45 @@ async fn a_chat_session_publishes_an_artifact_through_an_interactive_session() {
     let (text, error) = tool(&w, "T-94-art?chat=true", "publish_artifact", serde_json::json!({ "files": [{ "path": "page.html", "as": "index.html" }], "title": "Report" })).await;
     assert!(error && text.contains("trust the workspace folder once") && text.contains(&w.ws.display().to_string()), "the trust prompt ends the call at once: {text}");
     assert!(!w.tmux.session_names().iter().any(|n| n.starts_with("wa-")));
+
+    fs::remove_file(folder.join(".stub-publish-trust")).unwrap();
+    fs::write(folder.join(".stub-publish-ask"), "").unwrap();
+    let (text, error) = tool(&w, "T-94-art?chat=true", "publish_artifact", serde_json::json!({ "files": [{ "path": "page.html", "as": "index.html" }], "title": "Report" })).await;
+    assert!(error && text.contains("asked for a permission"), "a permission prompt ends the call at once: {text}");
+    assert!(!w.tmux.session_names().iter().any(|n| n.starts_with("wa-")));
+}
+
+#[tokio::test]
+async fn a_cancelled_publish_stops_its_publishing_session() {
+    let w = world();
+    write_item(&w.ws, "T-95-art", "in_development", "");
+    let folder = w.ws.join("T-95-art");
+    fs::write(folder.join("page.html"), "<!DOCTYPE html>").unwrap();
+    fs::write(folder.join(".stub-publish-hang"), "").unwrap();
+    let call = call_in_background(&w, "/api/mcp/app/T-95-art?chat=true", "publish_artifact", serde_json::json!({ "files": [{ "path": "page.html", "as": "index.html" }], "title": "Report" }));
+    eventually("the publishing session runs", || w.tmux.session_names().iter().any(|n| n.starts_with("wa-"))).await;
+    let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } });
+    assert_eq!(mcp_at(&w, "/api/mcp/app/T-95-art?chat=true", cancel).await.0, StatusCode::ACCEPTED);
+    let (text, error) = call.await.unwrap();
+    assert!(error && text.contains("cancelled"), "{text}");
+    assert!(!w.tmux.session_names().iter().any(|n| n.starts_with("wa-")), "the publishing session is gone");
+}
+
+#[tokio::test]
+async fn startup_reaps_what_a_stopped_publish_left() {
+    let w = world();
+    write_item(&w.ws, "T-97-art", "in_development", "");
+    let folder = w.ws.join("T-97-art");
+    fs::write(folder.join("page.html"), "<!DOCTYPE html>").unwrap();
+    fs::write(folder.join(".stub-publish-hang"), "").unwrap();
+    let call = call_in_background(&w, "/api/mcp/app/T-97-art?chat=true", "publish_artifact", serde_json::json!({ "files": [{ "path": "page.html", "as": "index.html" }], "title": "Report" }));
+    eventually("the publishing session runs", || w.tmux.session_names().iter().any(|n| n.starts_with("wa-"))).await;
+    fs::write(folder.join(".artifact-left.json"), "{}").unwrap();
+    workitem_ui::artifacts::reap(&w.state).await;
+    assert!(!w.tmux.session_names().iter().any(|n| n.starts_with("wa-")), "the publishing session is gone");
+    assert!(!folder.join(".artifact-left.json").exists(), "the result file is gone");
+    assert!(folder.join("page.html").exists());
+    call.abort();
 }
 
 #[tokio::test]
