@@ -932,10 +932,15 @@ Follow these instructions:\n\
 The task, as typed in the web UI:\n\n{input}\n\n\
 {protocol}\
 Write created_by: {session} into the frontmatter of every workitem you write, so the web UI can link it.\n\
+{images}\
 When the workitem files are written, your last action is tmux kill-session -t {session}.",
         dir = workspace.dir.display(),
         boards = board_list(state, workspace),
         protocol = protocol(session),
+        images = match crate::attachments::named(&workspace.dir, input).join(", ") {
+            names if names.is_empty() => String::new(),
+            names => format!("Also write {}: {names} into it, so the images the task names are deleted with the workitem.\n", crate::attachments::FIELD),
+        },
     ))
 }
 

@@ -210,6 +210,22 @@ pub fn set_field_if(path: &std::path::Path, key: &str, value: &str, when: impl F
     })
 }
 
+/// Adds `values` missing from the comma-separated frontmatter field `key`, in the same write as the read.
+pub fn add_to_list(path: &std::path::Path, key: &str, values: &[String]) -> io::Result<()> {
+    replace(path, |text| {
+        let current = frontmatter(text).remove(key).unwrap_or_default();
+        let mut list = split_list(&current);
+        list.extend(values.iter().filter(|v| !list.contains(v)).cloned().collect::<Vec<_>>());
+        with_fields(text, &[(key, &list.join(", "))]).map(Some)
+    })
+    .map(|_| ())
+}
+
+/// The entries of a comma-separated frontmatter value.
+pub fn split_list(value: &str) -> Vec<String> {
+    unquote(value).split(',').map(str::trim).filter(|v| !v.is_empty()).map(String::from).collect()
+}
+
 /// Replaces everything after the frontmatter with `body`, but only while it still equals `base`
 /// (what the editor started from), so an agent's concurrent edit is never overwritten.
 /// Returns `false` when it changed.

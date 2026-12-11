@@ -3503,3 +3503,20 @@ async fn a_pasted_image_is_saved_in_the_workspace_and_its_path_returned() {
     let big = vec![0u8; 20 * 1024 * 1024 + 1];
     assert_eq!(upload(&w, "app", "image/png", big, true).await.0, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[tokio::test]
+async fn removing_an_item_deletes_the_images_no_other_item_lists() {
+    let w = world();
+    let images = w.ws.join("attachments");
+    fs::create_dir_all(&images).unwrap();
+    for name in ["a1.png", "b2.png"] {
+        fs::write(images.join(name), "x").unwrap();
+    }
+    write_item(&w.ws, "T-13-own", "analyze", "attachments: a1.png, b2.png\n");
+    write_item(&w.ws, "T-14-split", "analyze", "attachments: b2.png\n");
+
+    let (status, _) = post(&w, "/api/workitems/app/T-13-own/remove", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!images.join("a1.png").exists(), "its own image is deleted");
+    assert!(images.join("b2.png").exists(), "an image another item lists stays");
+}

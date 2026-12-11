@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     api::ApiError,
+    attachments,
     config::{Agent, AgentKind, Workspace},
     launch::{self, Conversation},
     tmux,
@@ -268,8 +269,10 @@ pub async fn create(
     let folder = folder(&workspace.dir);
     let path = folder.join(format!("{id}.md"));
     let text = format!(
-        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n---\n\n## Prompt\n\n{input}\n",
+        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n{field}: {images}\n---\n\n## Prompt\n\n{input}\n",
         topic = topic(input),
+        field = attachments::FIELD,
+        images = attachments::named(&workspace.dir, input).join(", "),
         kind = agent.kind.name(),
         created = now(),
     );
@@ -331,8 +334,10 @@ pub async fn delete(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
     if tmux::named(&sessions, &workspace, &session).is_some() {
         tmux::kill(state.tmux_socket.as_deref(), &session).await;
     }
+    let images = fs::read_to_string(&path).ok().and_then(|text| frontmatter(&text).remove(attachments::FIELD)).unwrap_or_default();
     fs::remove_file(&path).map_err(internal)?;
     let _ = fs::remove_dir_all(crate::chat::plan_dir(&workspace.dir, &id));
+    attachments::release(&workspace.dir, &images);
     Ok(StatusCode::NO_CONTENT)
 }
 

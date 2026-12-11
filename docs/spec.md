@@ -17,7 +17,7 @@ The root is `~/.workitems-pipeline/` (`WORKITEM_UI_HOME`). It holds `config.toml
 - `boards/<board>.json`, plus `boards/<board>/{skills/,watch/,learnings.md}`.
 - `skills/`, `watch/`: workspace-level overrides.
 - `plans/<id>.md`: planning session records.
-- `attachments/<uuid>.<ext>`: images pasted into the chat, New workitem and plan inputs (119).
+- `attachments/<uuid>.<ext>`: images pasted into the chat, New workitem and plan inputs (119). The workitem or plan record whose texts name one lists it in its `attachments:` frontmatter (comma-separated names); removing the item (UI, age-out, `workitem-remove`) or deleting the plan deletes the images no other item or plan still lists.
 - `workspace.toml` (optional): `agent`, `issue_tracker`, `session_ui`, `github_account`, `bkt_context`, `[[watch]]`. An invalid file keeps its last valid version and shows an error in the header.
 
 Handler skills and watch scripts resolve board first, then workspace, then bundled (`locate.rs`), so the UI's stage view shows the file that runs. Handler names are slugs (`[a-z0-9-]+`) resolved to `<name>/SKILL.md`.

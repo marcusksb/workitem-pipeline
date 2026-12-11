@@ -23,7 +23,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{api::ApiError, config::Workspace, permissions, plans, tmux, workitem, AppState, Shared};
+use crate::{api::ApiError, attachments, config::Workspace, permissions, plans, tmux, workitem, AppState, Shared};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
@@ -211,10 +211,13 @@ fn message_line(body: Text) -> Result<String> {
 }
 
 /// A message starts a turn, so an item the turn-end hook left waiting for input is `working` again.
+/// The images it names are listed in the item, so removing it deletes them (decision 119).
 pub async fn item_message(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>, Json(body): Json<Text>) -> Result<StatusCode> {
+    let text = body.text.clone();
     let status = send(&state, &workspace, Target::Item(dir.clone()), || message_line(body)).await?;
-    if let Some(path) = workspace_of(&state, &workspace).ok().and_then(|ws| workitem::path(&ws, &dir)) {
+    if let Some((ws, path)) = workspace_of(&state, &workspace).ok().and_then(|ws| workitem::path(&ws, &dir).map(|p| (ws, p))) {
         let _ = workitem::set_field_if(&path, "agent_status", "working", |s| s == WAITING_FOR_INPUT);
+        let _ = attachments::record(&path, &ws.dir, &text);
     }
     Ok(status)
 }
@@ -224,7 +227,12 @@ pub async fn item_interrupt(State(state): State<Shared>, UrlPath((workspace, dir
 }
 
 pub async fn plan_message(State(state): State<Shared>, UrlPath((workspace, id)): UrlPath<(String, String)>, Json(body): Json<Text>) -> Result<StatusCode> {
-    send(&state, &workspace, Target::Plan(id), || message_line(body)).await
+    let text = body.text.clone();
+    let status = send(&state, &workspace, Target::Plan(id.clone()), || message_line(body)).await?;
+    if let Some((ws, path)) = workspace_of(&state, &workspace).ok().and_then(|ws| plans::record(&ws, &id).map(|p| (ws, p))) {
+        let _ = attachments::record(&path, &ws.dir, &text);
+    }
+    Ok(status)
 }
 
 pub async fn plan_interrupt(State(state): State<Shared>, UrlPath((workspace, id)): UrlPath<(String, String)>) -> Result<StatusCode> {

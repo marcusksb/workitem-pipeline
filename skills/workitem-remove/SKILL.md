@@ -25,6 +25,7 @@ This is destructive. The workitem file is not in git, so it cannot be recovered.
    - **Folder + worktree.** Run `bin/teardown_worktree` inside the worktree first (drops its test databases, per `AGENTS.md`), then `git worktree remove <path>`. Never use `--force`. If git refuses because of local changes, report it and stop.
    - The local branch and the PR are never removed by this skill. Tell the user what is left so they can close the PR themselves.
 5. Delete the folder: `rm -r <workspace>/<dir>` (not `rm -rf`, and only after the user said yes).
+   Then, for each name in its `attachments:` frontmatter (comma-separated images pasted in the web UI, `<uuid>.<ext>`): `rm <workspace>/attachments/<name>`, unless another `<workspace>/*/workitem.md` or `<workspace>/plans/*.md` still lists it in its `attachments:` (`grep -l '^attachments:.*<name>'`). Skip a name with a `/`.
 6. Report one line per thing removed, and one line for anything left behind (branch, PR).
 
 ## Rules
