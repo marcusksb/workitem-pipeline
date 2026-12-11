@@ -3472,3 +3472,34 @@ async fn a_session_moves_between_chat_and_terminal_as_one_run() {
     let items = state(&w, "items").await;
     assert!(!items.contains(r#""switch_to":""#), "{items}");
 }
+
+async fn upload(w: &World, workspace: &str, content_type: &str, body: Vec<u8>, cookie: bool) -> (StatusCode, String) {
+    let mut request = Request::post(format!("/api/workspaces/{workspace}/attachments"))
+        .header(header::HOST, format!("127.0.0.1:{}", w.state.port))
+        .header(header::CONTENT_TYPE, content_type);
+    if cookie {
+        request = request.header(header::COOKIE, format!("wi_session={}", w.token));
+    }
+    let response = router(w.state.clone()).oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
+    let status = response.status();
+    (status, String::from_utf8_lossy(&response.into_body().collect().await.unwrap().to_bytes()).into_owned())
+}
+
+#[tokio::test]
+async fn a_pasted_image_is_saved_in_the_workspace_and_its_path_returned() {
+    let w = world();
+    let png = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+    let (status, body) = upload(&w, "app", "image/png", png.clone(), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = PathBuf::from(serde_json::from_str::<serde_json::Value>(&body).unwrap()["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), w.ws.join("attachments"));
+    assert_eq!(path.extension().unwrap(), "png");
+    assert_eq!(fs::read(&path).unwrap(), png);
+
+    assert_eq!(upload(&w, "app", "text/plain", b"hi".to_vec(), true).await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(upload(&w, "app", "image/png", vec![], true).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(upload(&w, "nope", "image/png", png.clone(), true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(upload(&w, "app", "image/png", png, false).await.0, StatusCode::UNAUTHORIZED);
+    let big = vec![0u8; 20 * 1024 * 1024 + 1];
+    assert_eq!(upload(&w, "app", "image/png", big, true).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+}

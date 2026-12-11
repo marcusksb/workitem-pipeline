@@ -1,10 +1,12 @@
-import { ChangeEvent, ReactNode, useLayoutEffect, useRef } from "react";
+import { ChangeEvent, ClipboardEvent, ReactNode, useLayoutEffect, useRef } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { submitOnEnter } from "./Dialog";
 import { DialogContent } from "@/components/ui/dialog";
 import { IconArrowUp, IconChevronDown } from "./icons";
 import { composerHeight } from "./composerState";
+import { PastedImage } from "./imagePaste";
+import { ErrorText } from "./parts";
 
 /** The parts of the floating composer card (decision 105): the plan composer and the New workitem
  * dialog are both built from them, so they look and behave alike. */
@@ -62,10 +64,12 @@ type TextProps = {
   container?: HTMLElement | null;
   /** Set while the text is being sent: a successful send clears the draft, so text typed meanwhile would be lost. */
   readOnly?: boolean;
+  /** Pasted images are handled by the caller (`useImagePaste`). */
+  onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
 };
 
 /** The borderless text area, growing with its content; Enter submits the form, Shift+Enter adds a line. */
-export function ComposerText({ value, onChange, placeholder, label = placeholder, container, readOnly }: TextProps) {
+export function ComposerText({ value, onChange, placeholder, label = placeholder, container, readOnly, onPaste }: TextProps) {
   const text = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = text.current;
@@ -81,6 +85,7 @@ export function ComposerText({ value, onChange, placeholder, label = placeholder
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={submitOnEnter}
+      onPaste={onPaste}
       placeholder={placeholder}
       aria-label={label}
       readOnly={readOnly}
@@ -121,5 +126,33 @@ export function ComposerSend({ label, disabled }: { label: string; disabled: boo
     >
       <IconArrowUp />
     </button>
+  );
+}
+
+/** The pasted images as thumbnails with a remove button, and the upload error; nothing without either. */
+export function Attachments({ images, error, onRemove, disabled }: { images: PastedImage[]; error?: string; onRemove: (id: number) => void; disabled?: boolean }) {
+  if (!images.length && !error) return null;
+  return (
+    <div className="flex flex-col gap-1 px-1.5 py-1">
+      {images.length > 0 && (
+        <ul className="flex flex-wrap gap-2">
+          {images.map((image) => (
+            <li key={image.id} className="relative">
+              <img src={image.preview} alt="Pasted image" className="size-16 rounded-md border border-border object-cover" />
+              <button
+                type="button"
+                aria-label="Remove image"
+                disabled={disabled}
+                onClick={() => onRemove(image.id)}
+                className="absolute -top-1.5 -right-1.5 grid size-5 cursor-pointer place-items-center rounded-full bg-foreground text-[12px] leading-none text-background outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <ErrorText>{error}</ErrorText>}
+    </div>
   );
 }

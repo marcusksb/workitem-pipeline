@@ -1,8 +1,9 @@
 import { FormEvent, useState } from "react";
 import { api } from "./api";
-import { ComposerCard, ComposerSelect, ComposerSend, ComposerText } from "./Composer";
+import { Attachments, ComposerCard, ComposerSelect, ComposerSend, ComposerText } from "./Composer";
 import { ErrorText } from "./parts";
-import { canSend, composerWorkspace } from "./composerState";
+import { composerWorkspace } from "./composerState";
+import { canSendWith, useImagePaste, withImages } from "./imagePaste";
 
 type Props = {
   /** Workspaces in view; a picker shows when there is more than one. */
@@ -26,14 +27,16 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
   const workspace = composerWorkspace(picked, workspaces);
   const input = (workspace && drafts[workspace]) ?? "";
   const setInput = (draft: string) => workspace && onDraft(workspace, draft);
+  const pasted = useImagePaste(workspace);
+  const sendable = canSendWith(input, pasted.images.length, busy, pasted.uploading);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canSend(input, busy) || !workspace) return;
+    if (!sendable || !workspace) return;
     setBusy(true);
     setError(undefined);
     try {
-      const { id } = await api.createPlan(workspace, input);
+      const { id } = await api.createPlan(workspace, withImages(input, pasted.paths));
       onStarted(workspace, id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -44,8 +47,8 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
   return (
     <ComposerCard title="New planning session" container={container} busy={busy} onClose={onClose}>
       <form onSubmit={submit} className="flex flex-col gap-1 p-3">
-        <ComposerText value={input} onChange={setInput} placeholder="What do you want to plan?" container={container} readOnly={busy} />
-        {/* Attachments (a row of files and a paperclip button left of the picker) go here later. */}
+        <ComposerText value={input} onChange={setInput} placeholder="What do you want to plan?" container={container} readOnly={busy} onPaste={pasted.onPaste} />
+        <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} disabled={busy} />
         <div className="flex items-center gap-2">
           <p className="flex-1 px-1.5 text-[13px] leading-snug text-muted-foreground">The agent can read everything and create workitems, but cannot change code.</p>
           {workspaces.length > 1 && (
@@ -57,7 +60,7 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
               ))}
             </ComposerSelect>
           )}
-          <ComposerSend label="Start planning session" disabled={!canSend(input, busy)} />
+          <ComposerSend label="Start planning session" disabled={!sendable} />
         </div>
         {error && <ErrorText className="px-1.5 pb-1">{error}</ErrorText>}
       </form>

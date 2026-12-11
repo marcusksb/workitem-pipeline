@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canSend, composerHeight, composerWorkspace } from "./composerState";
+import { composerHeight, composerWorkspace } from "./composerState";
 
 describe("composerHeight", () => {
   it("grows with the content", () => {
@@ -12,14 +12,6 @@ describe("composerHeight", () => {
   it("never goes below its minimum", () => {
     expect(composerHeight(10, 1000, 48)).toEqual({ height: 48, scrolls: false });
     expect(composerHeight(100, 50, 48)).toEqual({ height: 48, scrolls: true });
-  });
-});
-
-describe("canSend", () => {
-  it("needs text and no request in flight", () => {
-    expect(canSend("Split auth", false)).toBe(true);
-    expect(canSend("  \n ", false)).toBe(false);
-    expect(canSend("Split auth", true)).toBe(false);
   });
 });
 
