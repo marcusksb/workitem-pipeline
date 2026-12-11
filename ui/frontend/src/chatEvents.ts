@@ -115,7 +115,7 @@ function foldLine(draft: ChatState, line: string) {
     draft.requests = requests as unknown as PermissionRequest[];
     return;
   }
-  if (event.type === "workload_switch") return withTurn(state, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
+  if (event.type === "workload_switch") return addTurn(draft, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
   // What a subagent says stays inside its tool call.
   if (event.parent_tool_use_id) return;
   // Text Claude Code adds as a user message is not the human's: a loaded skill's instructions,
