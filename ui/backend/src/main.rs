@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
-use workitem_ui::{config::Store, dispatch, router, AppState};
+use workitem_ui::{artifacts, config::Store, dispatch, router, AppState};
 
 #[tokio::main]
 async fn main() {
@@ -37,6 +37,7 @@ async fn main() {
     }
 
     let state = Arc::new(state);
+    artifacts::reap(&state).await;
     if std::env::var("WORKITEM_UI_DISPATCH").as_deref() != Ok("off") {
         tokio::spawn(dispatch::run(state.clone()));
     }

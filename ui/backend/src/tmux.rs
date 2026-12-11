@@ -135,6 +135,14 @@ pub async fn wait_exited(group: &str, limit: std::time::Duration) {
     }
 }
 
+/// The last lines the session's pane shows, blank lines dropped; empty when it cannot be read.
+pub async fn screen(socket: Option<&str>, name: &str) -> String {
+    let output = command(socket).args(["capture-pane", "-p", "-t", &format!("={name}:")]).output().await;
+    let text = output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
+    lines[lines.len().saturating_sub(20)..].join("\n")
+}
+
 pub async fn kill(socket: Option<&str>, name: &str) {
     let _ = command(socket).args(["kill-session", "-t", &format!("={name}")]).output().await;
 }

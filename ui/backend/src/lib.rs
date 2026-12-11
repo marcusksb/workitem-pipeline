@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod api;
+pub mod artifacts;
 pub mod auth;
 pub mod bkt;
 pub mod chat;
@@ -65,6 +66,8 @@ pub struct AppState {
     pub claude_projects: Option<PathBuf>,
     /// Permission requests of chat sessions that wait for the human, by `permissions::key`.
     pub pending: std::sync::Mutex<HashMap<String, permissions::Waiting>>,
+    /// Running `publish_artifact` calls by `artifacts::key`; a cancelled one is removed.
+    pub publishing: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl AppState {
@@ -92,6 +95,7 @@ impl AppState {
             tokens: Default::default(),
             claude_projects: runs::projects_root(),
             pending: Default::default(),
+            publishing: Default::default(),
             store,
         }
     }

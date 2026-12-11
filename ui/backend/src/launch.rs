@@ -386,6 +386,22 @@ fn add_dirs(dirs: &[PathBuf]) -> Vec<OsString> {
     std::iter::once("--add-dir".into()).chain(dirs.iter().map(|d| d.clone().into_os_string())).collect()
 }
 
+/// The claude-artifacts tools the publishing session may call without asking (decision 118).
+const PUBLISH_TOOLS: &str = "mcp__claude-artifacts__guide,mcp__claude-artifacts__publish_files,mcp__claude-artifacts__list_files,mcp__claude-artifacts__get_artifact,Read(./**),ToolSearch";
+
+/// Starts the interactive Claude that publishes a chat session's artifact (decision 118) in `cwd`,
+/// the item folder: Claude, since only it has the artifact tools, through the workspace's command
+/// when its agent is Claude. Writing its result file `result` in `cwd` and the artifact tools it
+/// needs are allowed (any other edit would ask), and shell commands are refused. `--tools` would hide the artifact server,
+/// so the other tools stay and would ask. `--` ends the tool lists before the prompt.
+pub async fn spawn_publisher(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, model: &str, prompt: &str, result: &str) -> Result<(), String> {
+    let agent = Some(state.store.agent_for(workspace)).filter(|a| a.kind == AgentKind::Claude).unwrap_or(Agent { kind: AgentKind::Claude, command: None });
+    let program = program(state, &agent)?;
+    let allowed = format!("{PUBLISH_TOOLS},Edit(./{result})");
+    let args: Vec<OsString> = ["--model", model, "--allowedTools", &allowed, "--disallowedTools", "Bash", "--"].map(OsString::from).into();
+    start(state, session, workspace, cwd, &[], &program, &args, Some(prompt), None, None).await
+}
+
 /// The agent conversation of a planning session: a new one, with the id the launcher picked for
 /// kinds that take one (Claude, pi), or the recorded one to resume.
 pub enum Conversation<'a> {
