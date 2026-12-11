@@ -9,4 +9,4 @@ description: Fixer for a workitem whose PR conflicts with its base branch. Merge
 4. Run the affected tests and the linter, and fix what the merge broke. Commit the merge and git push (no force push). If failures remain that you cannot fix, push anyway and name them here in one line: the CI fixer takes over.
 5. Set agent_status: ok and stop. Do not block on the conflict.
 
-Set agent_status in the workitem file. Never change stage:.
+Set agent_status in the workitem file. Do not change stage: on your own.

@@ -11,4 +11,4 @@ description: Fixer for a workitem whose PR got new review comments or a review r
 6. Record learnings as the step below these instructions says, if there is one. Then set agent_status: ok and stop.
 7. Cannot do it (needs a decision, large refactor, database migration): set agent_status: blocked: <one line reason>, explain here and wait.
 
-Set agent_status in the workitem file. Never change stage:.
+Set agent_status in the workitem file. Do not change stage: on your own.
