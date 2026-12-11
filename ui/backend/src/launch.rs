@@ -391,13 +391,14 @@ const PUBLISH_TOOLS: &str = "mcp__claude-artifacts__guide,mcp__claude-artifacts_
 
 /// Starts the interactive Claude that publishes a chat session's artifact (decision 118) in `cwd`,
 /// the item folder: Claude, since only it has the artifact tools, through the workspace's command
-/// when its agent is Claude. Edits in `cwd` (its result file) run without asking, the artifact tools
-/// it needs are allowed, and shell commands are refused. `--tools` would hide the artifact server,
+/// when its agent is Claude. Writing its result file `result` in `cwd` and the artifact tools it
+/// needs are allowed (any other edit would ask), and shell commands are refused. `--tools` would hide the artifact server,
 /// so the other tools stay and would ask. `--` ends the tool lists before the prompt.
-pub async fn spawn_publisher(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, model: &str, prompt: &str) -> Result<(), String> {
+pub async fn spawn_publisher(state: &AppState, session: &str, workspace: &Workspace, cwd: &Path, model: &str, prompt: &str, result: &str) -> Result<(), String> {
     let agent = Some(state.store.agent_for(workspace)).filter(|a| a.kind == AgentKind::Claude).unwrap_or(Agent { kind: AgentKind::Claude, command: None });
     let program = program(state, &agent)?;
-    let args: Vec<OsString> = ["--model", model, "--permission-mode", "acceptEdits", "--allowedTools", PUBLISH_TOOLS, "--disallowedTools", "Bash", "--"].map(OsString::from).into();
+    let allowed = format!("{PUBLISH_TOOLS},Edit(./{result})");
+    let args: Vec<OsString> = ["--model", model, "--allowedTools", &allowed, "--disallowedTools", "Bash", "--"].map(OsString::from).into();
     start(state, session, workspace, cwd, &[], &program, &args, Some(prompt), None, None).await
 }
 
