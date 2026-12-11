@@ -386,10 +386,10 @@ fn add_dirs(dirs: &[PathBuf]) -> Vec<OsString> {
     std::iter::once("--add-dir".into()).chain(dirs.iter().map(|d| d.clone().into_os_string())).collect()
 }
 
-/// The claude-artifacts tools the publishing session may call without asking (decision 116).
+/// The claude-artifacts tools the publishing session may call without asking (decision 118).
 const PUBLISH_TOOLS: &str = "mcp__claude-artifacts__guide,mcp__claude-artifacts__publish_files,mcp__claude-artifacts__list_files,mcp__claude-artifacts__get_artifact,Read,ToolSearch";
 
-/// Starts the interactive Claude that publishes a chat session's artifact (decision 116) in `cwd`,
+/// Starts the interactive Claude that publishes a chat session's artifact (decision 118) in `cwd`,
 /// the item folder: Claude, since only it has the artifact tools, through the workspace's command
 /// when its agent is Claude. Edits in `cwd` (its result file) run without asking, the artifact tools
 /// it needs are allowed, and shell commands are refused. `--tools` would hide the artifact server,

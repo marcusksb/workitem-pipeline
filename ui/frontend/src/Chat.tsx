@@ -3,7 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
-import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, runRequest, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, requestedCommand, runRequest, typedCommand, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
 import { IconArrowUp, IconStop } from "./icons";
 import { chatLinks } from "./markdownLinks";
 import { ErrorText, prose } from "./parts";
@@ -140,6 +140,20 @@ export function Chat({ target }: { target: ChatTarget }) {
 
 /** A message of the human; a pending one is sent but not yet echoed by Claude. */
 function UserBubble({ text, pending }: { text: string; pending?: boolean }) {
+  const command = requestedCommand(text);
+  if (command !== null) {
+    return (
+      <div className="flex justify-end" data-testid="requested-command">
+        <div
+          title={pending ? `${command}\nSent; waiting for the agent to pick it up` : command}
+          className={cn("flex max-w-[85%] min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-[13px]", pending && "opacity-60")}
+        >
+          <span className="font-semibold">Bash</span>
+          <span className="min-w-0 truncate font-mono text-muted-foreground">{command}</span>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex justify-end">
       <div
@@ -409,7 +423,8 @@ function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: stri
     if (!sent || running) return;
     setText("");
     // A message that was not sent comes back, unless the human already typed another.
-    void onSend(sent).then((ok) => ok || setText((current) => current || sent));
+    const command = typedCommand(sent);
+    void onSend(command ? runRequest(command) : sent).then((ok) => ok || setText((current) => current || sent));
   };
   const round = "grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40";
   // Styled like the plan composer: a floating card, the text on top, a row with the model and a round button below.

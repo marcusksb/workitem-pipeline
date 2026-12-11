@@ -1,4 +1,4 @@
-//! The `publish_artifact` tool of chat item sessions (decision 116). Headless Claude (`-p`) does
+//! The `publish_artifact` tool of chat item sessions (decision 118). Headless Claude (`-p`) does
 //! not load Claude Code's built-in `claude-artifacts` server, so a chat session cannot publish an
 //! artifact itself. The tool hands the files to a short interactive Claude in a hidden tmux
 //! session (`wa-<id>`), which publishes them, writes the result into the item folder and is
