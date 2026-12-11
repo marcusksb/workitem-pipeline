@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canSendWith, imageFiles, withImages } from "./imagePaste";
+import { canSendWith, imageFiles, rejected, withImages } from "./imagePaste";
 
 describe("withImages", () => {
   it("leaves the text alone without images", () => {
@@ -30,5 +30,21 @@ describe("imageFiles", () => {
     const files = [new File([""], "a.png", { type: "image/png" }), new File([""], "b.txt", { type: "text/plain" }), new File([""], "c.tiff", { type: "image/tiff" })];
     expect(imageFiles(files as unknown as FileList).map((f) => f.name)).toEqual(["a.png"]);
     expect(imageFiles(null)).toEqual([]);
+  });
+});
+
+describe("rejected", () => {
+  const list = (...files: File[]) => files as unknown as FileList;
+  it("names an image type the backend does not save", () => {
+    expect(rejected(list(new File([""], "a.tiff", { type: "image/tiff" })))).toMatch(/png, jpeg, gif and webp/);
+  });
+  it("names an image over the size limit", () => {
+    const big = new File([""], "a.png", { type: "image/png" });
+    Object.defineProperty(big, "size", { value: 21 * 1024 * 1024 });
+    expect(rejected(list(big))).toMatch(/20 MB/);
+  });
+  it("accepts saved images and pastes without images", () => {
+    expect(rejected(list(new File([""], "a.png", { type: "image/png" }), new File([""], "b.txt", { type: "text/plain" })))).toBeUndefined();
+    expect(rejected(null)).toBeUndefined();
   });
 });

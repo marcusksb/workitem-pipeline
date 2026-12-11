@@ -457,7 +457,7 @@ function Composer({ draftKey, workspace, running, model, onSend, onStop }: { dra
           submit();
         }}
       />
-      <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} />
+      <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} disabled={sending} />
       <div className="flex items-center gap-2">
         <p className="flex-1 truncate px-1.5 text-[13px] leading-snug text-muted-foreground">{model && `Model: ${model}`}</p>
         {running ? (

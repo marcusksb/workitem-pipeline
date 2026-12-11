@@ -1,5 +1,5 @@
 import { ClipboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, Unauthorized } from "./api";
 
 /** Images pasted into a composer (decision 119): each is uploaded to the workspace at once, and the
  * text sent names the saved files, so any agent can open them by path. */
@@ -19,10 +19,21 @@ export const canSendWith = (text: string, images: number, busy: boolean, uploadi
 /** The image types the backend saves (`attachments.rs`). */
 const accepted = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
+/** The most an image may weigh, as `attachments::MAX_BYTES` says. */
+const maxBytes = 20 * 1024 * 1024;
+
 /** The image files of a paste that can be attached. */
 export const imageFiles = (files: FileList | null | undefined): File[] => Array.from(files ?? []).filter((f) => accepted.includes(f.type));
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** Why a pasted image cannot be attached, if it cannot. */
+export const rejected = (files: FileList | null | undefined): string | undefined => {
+  const images = Array.from(files ?? []).filter((f) => f.type.startsWith("image/"));
+  if (images.some((f) => !accepted.includes(f.type))) return "only png, jpeg, gif and webp images can be attached";
+  if (images.some((f) => f.size > maxBytes)) return "an image can weigh at most 20 MB";
+  return undefined;
+};
+
+const message = (e: unknown) => (e instanceof Unauthorized ? "not signed in; reload the page" : e instanceof Error ? e.message : String(e));
 
 /** The images pasted into one composer. `workspace` is where they are saved; a change of it drops them,
  * as a session of another workspace could not read them. */
@@ -48,8 +59,11 @@ export function useImagePaste(workspace: string | undefined) {
   }, [workspace, clear]);
 
   const onPaste = (event: ClipboardEvent) => {
+    if (!workspace) return;
+    const why = rejected(event.clipboardData?.files);
+    if (why) return setError(why);
     const files = imageFiles(event.clipboardData?.files);
-    if (!files.length || !workspace) return;
+    if (!files.length) return;
     const mine = epoch.current;
     setError(undefined);
     for (const file of files) {
@@ -69,11 +83,12 @@ export function useImagePaste(workspace: string | undefined) {
     }
   };
 
-  /** Drops the given images, keeping any pasted since. */
+  /** Drops the given images, keeping any pasted since, and the upload error. */
   const remove = (...ids: number[]) => {
+    setError(undefined);
     live.current.filter((i) => ids.includes(i.id)).forEach((i) => URL.revokeObjectURL(i.preview));
     setImages((all) => all.filter((i) => !ids.includes(i.id)));
   };
 
-  return { images, paths: images.map((i) => i.path), uploading: uploading > 0, error, onPaste, remove, clear };
+  return { images, paths: images.map((i) => i.path), uploading: uploading > 0, error, onPaste, remove };
 }
