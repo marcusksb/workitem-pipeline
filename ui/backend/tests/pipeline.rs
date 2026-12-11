@@ -789,6 +789,46 @@ async fn a_manual_session_starts_in_any_stage_and_survives_the_dispatcher() {
 }
 
 #[tokio::test]
+async fn a_session_started_with_a_message_hands_it_to_the_agent() {
+    let w = world();
+    write_item(&w.ws, "T-16-msg", "analyze", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-16-msg/session", r#"{"message":"do the X thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let logs = w.dir.path().join("logs");
+    eventually("stub recorded the message in the session prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-16-msg") && t.contains("The human's first message:\ndo the X thing")))
+    })
+    .await;
+
+    // A blank message or an empty body starts a plain session.
+    write_item(&w.ws, "T-17-blank", "analyze", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-17-blank/session", r#"{"message":"  "}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("stub recorded a prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-17-blank")))
+    })
+    .await;
+    let blank = fs::read_dir(&logs).unwrap().filter_map(Result::ok).filter_map(|e| fs::read_to_string(e.path()).ok()).find(|t| t.contains("T-17-blank")).unwrap();
+    assert!(!blank.contains("first message"), "{blank}");
+}
+
+#[tokio::test]
+async fn a_chat_session_started_with_a_message_takes_it_as_the_second_turn() {
+    let w = world();
+    let dir = "T-52-first";
+    write_item(&w.ws, dir, "ready_for_development", "");
+    chat_workspace(&w).await;
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"message":"do the X thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let out = || chat_out(&w.ws.join(dir).join(".chat"));
+    eventually("both turns came back", || lines(&out()).len() == 2).await;
+    let all = lines(&out());
+    assert!(all[0]["message"]["content"].as_str().unwrap().contains("You are working on workitem T-52-first"), "{}", all[0]);
+    assert!(!all[0]["message"]["content"].as_str().unwrap().contains("do the X thing"), "the launch prompt stays the first turn");
+    assert_eq!(all[1]["message"]["content"], "do the X thing");
+}
+
+#[tokio::test]
 async fn discuss_brief_opens_a_session_on_the_brief() {
     let w = world();
     write_item(&w.ws, "T-14-talk", "ready_for_development", "");

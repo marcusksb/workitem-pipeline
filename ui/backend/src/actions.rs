@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use axum::{
+    body::Bytes,
     extract::{Path as UrlPath, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -296,17 +297,33 @@ pub async fn fix(
     launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Ok).await
 }
 
+/// The optional body of `start_session`: the human's first message.
+#[derive(Deserialize)]
+struct StartSession {
+    message: Option<String>,
+}
+
 /// A free-form agent session on the workitem, in any stage: the human drives it from the
 /// terminal tab. Same `wi-<dir>` session as the handlers, so it is the item's lock too.
+/// A body `{"message": "..."}` is the human's first message: part of a terminal session's
+/// prompt, the next input line of a chat session. Any other body (none included) starts a plain
+/// session, so the older callers keep working.
 pub async fn start_session(
     State(state): State<Shared>,
     UrlPath((workspace, dir)): UrlPath<(String, String)>,
+    body: Bytes,
 ) -> Result<(StatusCode, Json<Launched>)> {
     let (workspace, path, item) = find(&state, &workspace, &dir)?;
+    let message = serde_json::from_slice::<StartSession>(&body).ok().and_then(|b| b.message).filter(|m| !m.trim().is_empty());
+    let chat = launch::headless(&workspace, crate::config::AgentKind::Claude);
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
-    let prompt = launch::session_prompt(&state, &place);
-    launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Human).await
+    let prompt = launch::session_prompt(&state, &place, message.as_deref().filter(|_| !chat));
+    let launched = launch_item_session(&state, &workspace, &path, &place, &prompt, Admit::Human).await?;
+    if let Some(message) = message.filter(|_| chat) {
+        crate::chat::send_item_message(&state, &workspace, &dir, &message).await?;
+    }
+    Ok(launched)
 }
 
 /// Continues the conversation of the item's last recorded run (decision 100) in the item's

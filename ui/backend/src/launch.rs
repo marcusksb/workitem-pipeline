@@ -799,7 +799,7 @@ When you are done, make sure agent_status is ok (a stage move does this).{kill}"
 }
 
 /// Prompt for a session the human opens from the detail panel and then drives by hand.
-pub fn session_prompt(state: &AppState, place: &Place) -> String {
+pub fn session_prompt(state: &AppState, place: &Place, message: Option<&str>) -> String {
     let session = format!("wi-{}", place.dir);
     let worktree = match place.repo {
         Some(repo) => format!("If the workitem has a worktree {}, work there (the session starts in it when it exists).\n", git::worktree_path(place.workspace, repo, place.dir).display()),
@@ -808,11 +808,12 @@ pub fn session_prompt(state: &AppState, place: &Place) -> String {
     format!(
         "You are working on workitem {dir} {repo}. Read {file} first (in the workspace folder, outside the repo).\n\
 {worktree}Do not change stage: on your own and do not run the stage handler skill; a human drives this session and tells you what to do.\n\
-{protocol}",
+{protocol}{first}",
         dir = place.dir,
         file = place.file().display(),
         repo = place.in_repo(),
         protocol = item_protocol(state, &session),
+        first = message.map(|m| format!("\nThe human's first message:\n{m}\n")).unwrap_or_default(),
     )
 }
 
@@ -1033,7 +1034,7 @@ mod tests {
         let repo = Path::new("/r/proj");
         let (_dir, state) = bundled_state();
         let mv = format!("python3 {} <workitem file> <stage>", state.skills_dir.join("workitem-pipeline/bin/workitem-move").display());
-        for prompt in fixer_prompts(&state, &place, repo).into_iter().chain([session_prompt(&state, &place), brief_prompt(&state, &place)]) {
+        for prompt in fixer_prompts(&state, &place, repo).into_iter().chain([session_prompt(&state, &place, None), brief_prompt(&state, &place)]) {
             assert!(prompt.contains(want), "missing workitem path in: {prompt}");
             assert!(prompt.contains("/r/proj"), "missing repo in: {prompt}");
             assert!(prompt.contains("## Follow-ups"), "missing follow-up rule in: {prompt}");
@@ -1094,7 +1095,7 @@ mod tests {
     fn prompts_of_an_item_without_a_repo_say_so_and_name_no_worktree() {
         let place = Place { repo: None, ..place(Path::new("/w/main"), "sdb") };
         let (_dir, state) = bundled_state();
-        for prompt in [session_prompt(&state, &place), brief_prompt(&state, &place)] {
+        for prompt in [session_prompt(&state, &place, None), brief_prompt(&state, &place)] {
             assert!(prompt.contains("/w/main/item-1/workitem.md"), "{prompt}");
             assert!(prompt.contains("board without a repo"), "{prompt}");
             assert!(!prompt.contains("worktree /"), "{prompt}");

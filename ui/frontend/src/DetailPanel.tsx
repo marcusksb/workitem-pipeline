@@ -218,6 +218,10 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
         <Tabs value={tab} activationMode="manual" onValueChange={(value) => onTab(value as Tab)} className="min-h-[420px] flex-1 gap-3">
           <div className="flex items-end gap-2 border-b border-border">
             <TabsList className="min-w-0 flex-1 flex-wrap border-b-0">
+              <TabsTrigger value="agent">
+                <IconTerminalSquare />
+                Agent
+              </TabsTrigger>
               <TabsTrigger value="brief">
                 <IconFileText />
                 Brief
@@ -253,10 +257,6 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
                   {blockedChildren > 0 && <Badge variant="danger">{blockedChildren}</Badge>}
                 </TabsTrigger>
               )}
-              <TabsTrigger value="agent">
-                <IconTerminalSquare />
-                Agent
-              </TabsTrigger>
               <TabsTrigger value="costs">
                 <IconDollar />
                 Costs

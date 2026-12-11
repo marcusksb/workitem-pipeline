@@ -210,6 +210,13 @@ fn message_line(body: Text) -> Result<String> {
     Ok(user_line(&body.text))
 }
 
+/// Appends a user turn to the input of the item's live chat session.
+pub async fn send_item_message(state: &AppState, workspace: &Workspace, dir: &str, text: &str) -> Result<()> {
+    let resolved = Target::Item(dir.to_string()).resolve(workspace)?;
+    let chat = live(state, workspace, &resolved).await?;
+    append(&chat.input(), &user_line(text)).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", chat.input().display())))
+}
+
 /// A message starts a turn, so an item the turn-end hook left waiting for input is `working` again.
 pub async fn item_message(State(state): State<Shared>, UrlPath((workspace, dir)): UrlPath<(String, String)>, Json(body): Json<Text>) -> Result<StatusCode> {
     let status = send(&state, &workspace, Target::Item(dir.clone()), || message_line(body)).await?;
