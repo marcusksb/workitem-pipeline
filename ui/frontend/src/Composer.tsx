@@ -1,4 +1,4 @@
-import { ChangeEvent, ReactNode, useLayoutEffect, useRef } from "react";
+import { ChangeEvent, ClipboardEvent, ReactNode, useLayoutEffect, useRef } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { submitOnEnter } from "./Dialog";
@@ -62,10 +62,12 @@ type TextProps = {
   container?: HTMLElement | null;
   /** Set while the text is being sent: a successful send clears the draft, so text typed meanwhile would be lost. */
   readOnly?: boolean;
+  /** The plan composer takes pasted files here (decision 119). */
+  onPaste?: (e: ClipboardEvent) => void;
 };
 
 /** The borderless text area, growing with its content; Enter submits the form, Shift+Enter adds a line. */
-export function ComposerText({ value, onChange, placeholder, label = placeholder, container, readOnly }: TextProps) {
+export function ComposerText({ value, onChange, onPaste, placeholder, label = placeholder, container, readOnly }: TextProps) {
   const text = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = text.current;
@@ -81,6 +83,7 @@ export function ComposerText({ value, onChange, placeholder, label = placeholder
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={submitOnEnter}
+      onPaste={onPaste}
       placeholder={placeholder}
       aria-label={label}
       readOnly={readOnly}

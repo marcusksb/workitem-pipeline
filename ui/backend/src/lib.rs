@@ -26,6 +26,7 @@ pub mod workitem;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use axum::{
+    extract::DefaultBodyLimit,
     middleware,
     routing::{delete, get, post, put},
     Router,
@@ -151,7 +152,8 @@ pub fn router(state: Shared) -> Router {
         .route("/api/sessions/{workspace}/{name}", delete(api::kill_agent_session))
         .route("/api/plans/{workspace}/{id}", get(plans::plan).delete(plans::delete))
         .route("/api/plans/{workspace}/{id}/resume", post(plans::resume))
-        .route("/api/workspaces/{workspace}/plans", post(plans::create))
+        // Attachments come with the request (decision 119); axum allows 2 MB by default.
+        .route("/api/workspaces/{workspace}/plans", post(plans::create).layer(DefaultBodyLimit::max(plans::BODY_LIMIT)))
         .route("/ws/terminal/{workspace}/{dir}", get(terminal::attach_item))
         .route("/ws/session/{workspace}/{name}", get(terminal::attach_agent))
         .route("/ws/chat/{workspace}/{dir}", get(chat::item_stream))

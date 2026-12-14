@@ -200,6 +200,7 @@ export const IconPanelRightClose = make(
 export const IconPointer = make(<path d="M4 4l7 17 2.5-7.5L21 11z" />);
 export const IconListChecks = make(<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8" />);
 export const IconPlus = make(<path d="M12 5v14M5 12h14" />);
+export const IconPaperclip = make(<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />);
 export const IconArrowUp = make(<path d="M12 19V5M5 12l7-7 7 7" />);
 export const IconChevronDown = make(<path d="m6 9 6 6 6-6" />);
 export const IconBook = make(<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />);

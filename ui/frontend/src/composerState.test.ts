@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canSend, composerHeight, composerWorkspace } from "./composerState";
+import { MAX_ATTACHMENT_BYTES, addFiles, attachmentError, canSend, composerHeight, composerWorkspace, formatSize } from "./composerState";
 
 describe("composerHeight", () => {
   it("grows with the content", () => {
@@ -28,5 +28,35 @@ describe("composerWorkspace", () => {
     expect(composerWorkspace("b", ["a", "b"])).toBe("b");
     expect(composerWorkspace(undefined, ["a", "b"])).toBe("a");
     expect(composerWorkspace("gone", ["a", "b"])).toBe("a");
+  });
+});
+
+const file = (name: string, size = 3, lastModified = 1) => new File(["x".repeat(size)], name, { lastModified });
+
+describe("addFiles", () => {
+  it("appends new files and skips one already attached", () => {
+    const a = file("a.png");
+    const files = addFiles([a], [file("a.png"), file("b.txt"), file("a.png", 4)]);
+    expect(files.map((f) => [f.name, f.size])).toEqual([["a.png", 3], ["b.txt", 3], ["a.png", 4]]);
+  });
+});
+
+describe("attachmentError", () => {
+  it("refuses files over the limit together", () => {
+    expect(attachmentError([])).toBeUndefined();
+    expect(attachmentError([file("a", MAX_ATTACHMENT_BYTES)])).toBeUndefined();
+    expect(attachmentError([file("a", MAX_ATTACHMENT_BYTES), file("b", 1)])).toMatch(/limit is 24 MB/);
+  });
+  it("keeps the send button off while they are too large", () => {
+    expect(canSend("Plan", false, [file("a", MAX_ATTACHMENT_BYTES + 1)])).toBe(false);
+  });
+});
+
+describe("formatSize", () => {
+  it("reads like a person writes it", () => {
+    expect(formatSize(812)).toBe("812 B");
+    expect(formatSize(14 * 1024)).toBe("14 KB");
+    expect(formatSize(3.2 * 1024 * 1024)).toBe("3.2 MB");
+    expect(formatSize(24 * 1024 * 1024)).toBe("24 MB");
   });
 });
