@@ -2,6 +2,7 @@ import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, planTerminal } from "./api";
+import { Chat } from "./Chat";
 import { Children } from "./Children";
 import { IconFileText, IconListTree, IconPanelRightClose, IconTerminalSquare, IconTrash } from "./icons";
 import { ErrorText, Muted, prose, scroll, SidePanel } from "./parts";
@@ -15,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-type Tab = "terminal" | "plan" | "workitems";
+type Tab = "agent" | "plan" | "workitems";
 
 type Props = {
   plan: Plan;
@@ -36,7 +37,7 @@ export function PlanPanel({ plan, workitems, onSelect, onItemsChanged, onClose, 
   const status = planStatus(live);
   const [tab, setTab] = useState<Tab>();
   const gone = (tab === "plan" && !detail?.text) || (tab === "workitems" && !workitems.length);
-  const shown = gone ? "terminal" : tab ?? (live.live || !detail?.text ? "terminal" : "plan");
+  const shown = gone ? "agent" : tab ?? (live.live || !detail?.text ? "agent" : "plan");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const path = planTerminal(live);
@@ -91,9 +92,9 @@ export function PlanPanel({ plan, workitems, onSelect, onItemsChanged, onClose, 
         <Tabs value={shown} activationMode="manual" onValueChange={(value) => setTab(value as Tab)} className="min-h-[420px] flex-1 gap-3">
           <div className="flex items-end gap-2 border-b border-border">
             <TabsList className="min-w-0 flex-1 border-b-0">
-              <TabsTrigger value="terminal">
+              <TabsTrigger value="agent">
                 <IconTerminalSquare />
-                Terminal
+                Agent
               </TabsTrigger>
               {detail?.text && (
                 <TabsTrigger value="plan">
@@ -114,9 +115,9 @@ export function PlanPanel({ plan, workitems, onSelect, onItemsChanged, onClose, 
               Delete
             </Button>
           </div>
-          <TabsContent value="terminal" className="flex min-h-0 flex-col pb-4">
+          <TabsContent value="agent" className="flex min-h-0 flex-col pb-4">
             {live.live ? (
-              <Terminal key={path} path={path} />
+              live.chat ? <Chat key={plan.id} target={{ workspace: live.workspace, plan: live.id }} /> : <Terminal key={path} path={path} />
             ) : (
               <div className={cn("brief", scroll, prose)}>
                 <p>The session has ended. Resume continues the same agent conversation in the repo.</p>

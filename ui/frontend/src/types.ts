@@ -67,6 +67,10 @@ export type Item = {
   depends_on: string[];
   created: string;
   session: boolean;
+  /** The running session is a chat session (decision 106), not a terminal. */
+  chat: boolean;
+  /** The mode the session can be moved to (decision 109), or null. */
+  switch_to: "terminal" | "chat" | null;
   /** What the board allows in the item's current stage. */
   gate: Gate | null;
   pr_watch: boolean;
@@ -110,10 +114,14 @@ export type Workspace = {
   issue_tracker: string;
   github_account?: string;
   bkt_context?: string;
+  /** What its item and planning sessions show: the agent's terminal or a chat (decision 106). */
+  session_ui: SessionUi;
   watch?: WorkspaceWatch[];
   error?: string;
   account_error?: string;
 };
+
+export type SessionUi = "terminal" | "chat";
 
 export const AGENT_KINDS = ["claude", "opencode", "pi", "omp"] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -123,7 +131,7 @@ export type Agent = { kind: AgentKind; command?: string };
 export type AgentSettings = { agent: Agent | null; kinds: { kind: AgentKind; installed: boolean }[] };
 
 /** What the workspace settings dialog changes; an empty value clears it. */
-export type WorkspaceChange = { agent?: Agent | null; issue_tracker?: string; github_account?: string; bkt_context?: string };
+export type WorkspaceChange = { agent?: Agent | null; session_ui?: SessionUi; issue_tracker?: string; github_account?: string; bkt_context?: string };
 
 /** A `wi-new-*` create session. `waiting`: the agent waits for an answer. `dead`: it exited without killing its session. */
 /** `purpose`: `create` writes workitems, `fix` fixes a board's problems (decision 85). */
@@ -146,6 +154,8 @@ export type Plan = {
   created: number;
   has_plan: boolean;
   live: boolean;
+  /** The running session is a chat session (decision 106), not a terminal. */
+  chat: boolean;
 };
 
 export type PlanDetail = Plan & { prompt: string; text: string | null };

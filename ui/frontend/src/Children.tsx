@@ -29,7 +29,7 @@ export function Children({ items, onSelect, onDone }: Props) {
                 {child.title}
               </button>
               {child.session ? (
-                <Button disabled={busy} onClick={() => onSelect(child, "terminal")}>
+                <Button disabled={busy} onClick={() => onSelect(child, "agent")}>
                   <IconTerminalSquare />
                   Open session
                 </Button>
@@ -39,7 +39,7 @@ export function Children({ items, onSelect, onDone }: Props) {
                     disabled={busy}
                     onClick={() => run("Start session", async () => {
                       await api.startSession(child);
-                      onSelect(child, "terminal");
+                      onSelect(child, "agent");
                     })}
                   >
                     <IconBot />

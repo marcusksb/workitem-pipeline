@@ -1,11 +1,13 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "./api";
-import { Dialog, DialogForm, Field, submitOnEnter } from "./Dialog";
+import { Dialog, DialogForm, Field } from "./Dialog";
+import { ComposerCard, ComposerSelect, ComposerSend, ComposerText } from "./Composer";
+import { canSend } from "./composerState";
 import { boardLabel } from "./boardState";
 import { ErrorText, Muted } from "./parts";
-import { AGENT_KINDS, Agent, AgentKind, AgentSettings, Pipelines, Workspace } from "./types";
+import { AGENT_KINDS, Agent, AgentKind, AgentSettings, Pipelines, SessionUi, Workspace } from "./types";
 import { Button } from "@/components/ui/button";
-import { Input, NativeSelect, Textarea } from "@/components/ui/input";
+import { Input, NativeSelect } from "@/components/ui/input";
 
 /** The dialogs of a workspace: the sidebar and the top bar open them. */
 
@@ -90,6 +92,7 @@ export function SettingsDialog({ workspace, onClose, onSaved }: { workspace: Wor
   const [command, setCommand] = useState(workspace.agent?.command ?? "");
   const [settings, setSettings] = useState<AgentSettings>();
   const [editingDefault, setEditingDefault] = useState(false);
+  const [sessionUi, setSessionUi] = useState<SessionUi>(workspace.session_ui ?? "terminal");
   const [tracker, setTracker] = useState(workspace.issue_tracker);
   const [account, setAccount] = useState(workspace.github_account ?? "");
   const [context, setContext] = useState(workspace.bkt_context ?? "");
@@ -97,10 +100,12 @@ export function SettingsDialog({ workspace, onClose, onSaved }: { workspace: Wor
   useEffect(() => {
     if (!editingDefault) api.agentSettings().then(setSettings, (e) => setError(message(e)));
   }, [editingDefault]);
+  /** A chat needs Claude: the agent set here, else the default one. */
+  const claude = (kind || settings?.agent?.kind || "claude") === "claude";
   const save = async (event: FormEvent) => {
     event.preventDefault();
     try {
-      await api.updateWorkspace(workspace.name, { agent: agentOf(kind, command), issue_tracker: tracker, github_account: account, bkt_context: context });
+      await api.updateWorkspace(workspace.name, { agent: agentOf(kind, command), session_ui: claude ? sessionUi : "terminal", issue_tracker: tracker, github_account: account, bkt_context: context });
       onSaved();
     } catch (e) {
       setError(message(e));
@@ -118,6 +123,17 @@ export function SettingsDialog({ workspace, onClose, onSaved }: { workspace: Wor
           <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setEditingDefault(true)} disabled={!settings}>
             Edit the default of all workspaces
           </button>
+        </Muted>
+        <Field label="Session UI">
+          <NativeSelect value={sessionUi} onChange={(e) => setSessionUi(e.target.value as SessionUi)} disabled={!claude}>
+            <option value="terminal">Terminal</option>
+            <option value="chat">Chat</option>
+          </NativeSelect>
+        </Field>
+        <Muted>
+          {claude
+            ? "What item and planning sessions show in the Agent tab: the agent's terminal, or a chat (Claude runs headless, and asks before it uses a tool). Applies to sessions started from now on."
+            : "A chat needs the Claude agent."}
         </Muted>
         <Field label="Issue tracker">
           <NativeSelect value={tracker} onChange={(e) => setTracker(e.target.value)}>
@@ -257,56 +273,60 @@ type NewWorkitemProps = {
   /** The task text; it lives with the opener so a closed dialog keeps it. */
   input: string;
   onInput: (input: string) => void;
+  /** The main area, where the dialog floats. */
+  container?: HTMLElement | null;
   onClose: () => void;
   onCreated: () => void;
 };
 
-export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input, onInput, onClose, onCreated }: NewWorkitemProps) {
-  const [board, setBoard] = useState(onScreen);
+export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input, onInput, container, onClose, onCreated }: NewWorkitemProps) {
+  const [picked, setBoard] = useState(onScreen);
   const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
   const boards = (pipelines?.[workspace.name] ?? []).map((b) => b.name);
+  // A workspace switch (the palette works with the card open) leaves a pick of the old workspace's boards.
+  const board = boards.includes(picked) ? picked : onScreen;
   const create = async (event: FormEvent) => {
     event.preventDefault();
+    if (!canSend(input, busy)) return;
+    setBusy(true);
+    setError(undefined);
     try {
       await api.create(workspace.name, input, board);
       onCreated();
     } catch (e) {
       setError(message(e));
+      setBusy(false);
     }
   };
   return (
-    <Dialog title={`New workitem in ${workspace.name}`} onClose={onClose}>
-      <DialogForm onSubmit={create}>
-        <Field label="Task">
-          <Textarea
-            value={input}
-            onChange={(e) => onInput(e.target.value)}
-            onKeyDown={submitOnEnter}
-            placeholder={`${workspace.issue_tracker === "github" ? "GitHub issue" : "Jira key"}, Sentry URL or task description`}
-            rows={4}
-            required
-            autoFocus
-          />
-        </Field>
-        {boards.length > 1 && (
-          <Field label="Board">
-            <NativeSelect value={board} onChange={(e) => setBoard(e.target.value)}>
+    <ComposerCard title={`New workitem in ${workspace.name}`} container={container} busy={busy} onClose={onClose}>
+      <form onSubmit={create} className="flex flex-col gap-1 p-3">
+        <ComposerText
+          value={input}
+          onChange={onInput}
+          label="Task"
+          placeholder={`${workspace.issue_tracker === "github" ? "GitHub issue" : "Jira key"}, Sentry URL or task description`}
+          container={container}
+          readOnly={busy}
+        />
+        <div className="flex items-center gap-2">
+          <p className="flex-1 px-1.5 text-[13px] leading-snug text-muted-foreground">
+            Enter creates, Shift+Enter adds a line. A task that needs changes in the repos of several boards becomes one linked item per board.
+          </p>
+          {boards.length > 1 && (
+            <ComposerSelect label="Board" value={board} onChange={(e) => setBoard(e.target.value)}>
               {boards.map((name) => (
                 <option key={name} value={name}>
                   {boardLabel(pipelines, workspace.name, name)}
                 </option>
               ))}
-            </NativeSelect>
-          </Field>
-        )}
-        <Muted>
-          Enter creates, Shift+Enter adds a line. A task that needs changes in the repos of several boards becomes one linked item per board.
-        </Muted>
-        <Button type="submit" variant="primary">
-          Create
-        </Button>
-        {error && <ErrorText>{error}</ErrorText>}
-      </DialogForm>
-    </Dialog>
+            </ComposerSelect>
+          )}
+          <ComposerSend label="Create workitem" disabled={!canSend(input, busy)} />
+        </div>
+        {error && <ErrorText className="px-1.5 pb-1">{error}</ErrorText>}
+      </form>
+    </ComposerCard>
   );
 }

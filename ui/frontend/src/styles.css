@@ -36,6 +36,7 @@
   --color-secondary-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-sidebar: var(--sidebar);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--foreground);
   --color-destructive: var(--destructive);
@@ -75,6 +76,7 @@
   --secondary: light-dark(#f4f4f5, #27272a);
   --muted: light-dark(#f4f4f5, #27272a);
   --muted-foreground: light-dark(#71717a, #a1a1aa);
+  --sidebar: color-mix(in srgb, var(--muted) 50%, var(--background));
   --accent: light-dark(#f4f4f5, #27272a);
   --destructive: light-dark(#b91c1c, #f87171);
   --destructive-foreground: light-dark(#ffffff, #111113);

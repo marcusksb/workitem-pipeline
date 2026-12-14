@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { api } from "./api";
+import { api, chatTargetOf } from "./api";
 import { Board } from "./Board";
+import { Chat } from "./Chat";
 import { ActiveItems } from "./ActiveItems";
 import { Action, boardNames, itemKey, parseBoards, parseWorkspaces, pickBoard, shownBoard } from "./boardState";
 import { DetailPanel } from "./DetailPanel";
@@ -171,14 +172,14 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
   /** A brief or Info edit has unsaved changes, so Escape must not drop them by closing the panel. */
   const [dirtyEdit, setDirtyEdit] = useState(false);
   // Escape closes the panel like a click on the background, except where it is real input: the
-  // terminal's Escape belongs to the agent, a dialog or menu closes on its own, and a native
+  // terminal's Escape belongs to the agent, the chat keeps its unsent message, a dialog or menu closes on its own, and a native
   // select keeps the key while it has focus.
   useEffect(() => {
     if (!detailOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       const target = event.target instanceof Element ? event.target : document.activeElement;
-      if (target?.closest(".terminal, select, [role=dialog], [role=menu], [role=listbox]")) return;
+      if (target?.closest(".terminal, .chat, select, [role=dialog], [role=menu], [role=listbox]")) return;
       if (dirtyEdit && !confirm("Discard your changes?")) return;
       navigate({});
     };
@@ -286,6 +287,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
           creating={creatingItem}
           onCreating={setCreatingItem}
           onCreated={reload}
+          container={mainArea}
           boardItems={shown.filter((item) => item.board === activeBoard).length}
           onBoardChanged={reload}
           onBoardDeleted={() => {
@@ -366,14 +368,29 @@ export function App() {
   return <Main onUnauthorized={session.expire} />;
 }
 
+/** The session page: the agent of an item or planning session as its own page, a chat when the session runs as one. */
 export function TerminalPage({ path }: { path: string }) {
   const session = useSession();
   if (session.state === "checking") return null;
   if (session.state === "out") return <Login onSubmit={session.login} error={session.error} />;
-  return (
+  return <SessionPage path={path} onUnauthorized={session.expire} />;
+}
+
+function SessionPage({ path, onUnauthorized }: { path: string; onUnauthorized: () => void }) {
+  const target = chatTargetOf(path);
+  // Only this session's own item or plan: `api.state()` builds every item of every workspace.
+  const { data: found, error } = usePolling<{ chat: boolean } | undefined>(() => (!target ? Promise.resolve(undefined) : "plan" in target ? api.plan(target.workspace, target.plan) : api.detail(target.workspace, target.item)), 3000, path, onUnauthorized);
+  const chat = target && found?.chat;
+  const title = decodeURIComponent(path.replace(/^(terminal|session)\//, ""));
+  return target && chat ? (
+    <div className="flex h-screen flex-col gap-2 p-3">
+      <div className="font-mono text-[14px] text-muted-foreground">{title}</div>
+      <Chat target={target} />
+    </div>
+  ) : (
     <div className="flex h-screen flex-col bg-black">
-      <div className="px-2 py-1 font-mono text-[14px] text-[#ccc]">{decodeURIComponent(path.replace(/^(terminal|session)\//, ""))}</div>
-      <Terminal path={path} />
+      <div className="px-2 py-1 font-mono text-[14px] text-[#ccc]">{title}</div>
+      {target && !found && !error ? null : <Terminal path={path} />}
     </div>
   );
 }

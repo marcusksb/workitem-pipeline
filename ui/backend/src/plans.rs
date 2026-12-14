@@ -3,9 +3,9 @@
 //! `<workspace>/plans/<id>.md` is the source of truth (topic, summary, status, the agent's kind and
 //! session id, optional plan); tmux only tells whether it is live. The agent updates the record
 //! through `workitem-plan-note` and the hooks (Claude) or its glue. Files sent with the request are
-//! kept in `<workspace>/plans/<id>/attachments/` (decision 109).
+//! kept in `<workspace>/plans/<id>/attachments/` (decision 119).
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -54,6 +54,8 @@ pub struct Plan {
     pub has_plan: bool,
     /// Its `wi-plan-<id>` session is running.
     pub live: bool,
+    /// The running session is a chat session (decision 106): the UI shows a chat, not a terminal.
+    pub chat: bool,
 }
 
 pub fn session_name(id: &str) -> String {
@@ -78,7 +80,7 @@ fn files_folder(workspace: &Path, id: &str) -> PathBuf {
 }
 
 /// The record of plan `id`, if it exists.
-fn record(workspace: &Workspace, id: &str) -> Option<PathBuf> {
+pub(crate) fn record(workspace: &Workspace, id: &str) -> Option<PathBuf> {
     let path = folder(&workspace.dir).join(format!("{id}.md"));
     (valid_id(id) && path.is_file()).then_some(path)
 }
@@ -93,7 +95,7 @@ fn section(text: &str, name: &str) -> Option<String> {
     Some(body.trim().to_string())
 }
 
-fn parse(workspace: &Workspace, id: &str, text: &str, live: bool) -> Plan {
+fn parse(workspace: &Workspace, id: &str, text: &str, live: Option<bool>) -> Plan {
     let fields = frontmatter(text);
     let field = |key: &str| fields.get(key).cloned().unwrap_or_default();
     Plan {
@@ -106,12 +108,13 @@ fn parse(workspace: &Workspace, id: &str, text: &str, live: bool) -> Plan {
         workitems: [field("workitems"), field("workitem")].join(",").split(',').map(str::trim).filter(|d| !d.is_empty()).map(String::from).collect(),
         created: field("created").parse().unwrap_or(0),
         has_plan: section(text, "Plan").is_some_and(|plan| !plan.is_empty()),
-        live,
+        live: live.is_some(),
+        chat: live == Some(true),
     }
 }
 
 /// The workspace's plans, newest first.
-fn list(workspace: &Workspace, live: &HashSet<String>) -> Vec<Plan> {
+fn list(workspace: &Workspace, live: &HashMap<String, bool>) -> Vec<Plan> {
     let Ok(entries) = fs::read_dir(folder(&workspace.dir)) else {
         return vec![];
     };
@@ -121,19 +124,19 @@ fn list(workspace: &Workspace, live: &HashSet<String>) -> Vec<Plan> {
             let name = entry.file_name().to_str()?.to_string();
             let id = name.strip_suffix(".md").filter(|id| valid_id(id))?;
             let text = fs::read_to_string(entry.path()).ok()?;
-            Some(parse(workspace, id, &text, live.contains(&session_name(id))))
+            Some(parse(workspace, id, &text, live.get(&session_name(id)).copied()))
         })
         .collect();
     plans.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.id.cmp(&b.id)));
     plans
 }
 
-/// Live `wi-plan-*` session names of this workspace.
-fn live_sessions(sessions: &[tmux::Session], dead: &HashSet<String>, workspace: &Workspace) -> HashSet<String> {
+/// Live `wi-plan-*` session names of this workspace, each with whether it is a chat session.
+fn live_sessions(sessions: &[tmux::Session], dead: &HashSet<String>, workspace: &Workspace) -> HashMap<String, bool> {
     sessions
         .iter()
         .filter(|s| is_session(&s.name) && !dead.contains(&s.name) && tmux::named(sessions, workspace, &s.name).is_some())
-        .map(|s| s.name.clone())
+        .map(|s| (s.name.clone(), !s.chat.is_empty()))
         .collect()
 }
 
@@ -191,7 +194,7 @@ pub async fn plan(State(state): State<Shared>, UrlPath((workspace, id)): UrlPath
     let dead = tmux::dead_sessions(state.tmux_socket.as_deref()).await;
     let live = live_sessions(&sessions, &dead, &workspace);
     Ok(Json(Detail {
-        plan: parse(&workspace, &id, &text, live.contains(&session_name(&id))),
+        plan: parse(&workspace, &id, &text, live.get(&session_name(&id)).copied()),
         prompt: section(&text, "Prompt").unwrap_or_default(),
         text: section(&text, "Plan").filter(|plan| !plan.is_empty()),
     }))
@@ -420,7 +423,9 @@ pub async fn resume(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
     if tmux::named(&sessions, &workspace, &session).is_some() {
         return Err(conflict(format!("{session} is still running")));
     }
-    workitem::set_fields(&path, &[("status", "working")]).map_err(internal)?;
+    // A chat resume runs no turn until the human writes, so it starts waiting (decision 106).
+    let status = if launch::headless(&workspace, agent.kind) { "waiting" } else { "working" };
+    workitem::set_fields(&path, &[("status", status)]).map_err(internal)?;
     if let Err(e) = launch::spawn_plan(&state, &session, &workspace, &path, &agent, Conversation::Resume(&agent_session), None).await {
         let _ = workitem::set_fields(&path, &[("status", "ended")]);
         return Err(conflict(e));
@@ -443,6 +448,7 @@ pub async fn delete(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
     if own.exists() {
         fs::remove_dir_all(&own).map_err(internal)?;
     }
+    let _ = fs::remove_dir_all(crate::chat::plan_dir(&workspace.dir, &id));
     Ok(StatusCode::NO_CONTENT)
 }
 

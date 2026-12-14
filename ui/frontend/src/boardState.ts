@@ -1,6 +1,16 @@
 import { Item, Pipelines } from "./types";
+import type { Tab } from "./url";
 
 export const isBlocked = (item: Item) => item.agent_status.startsWith("blocked");
+
+/** The status a chat session gets at each turn end (`chat.rs::WAITING_FOR_INPUT` and `workitem-notify --turn-end`, decision 113); change all three together. */
+const WAITING_FOR_INPUT = "blocked: waiting for input";
+
+/** A chat session that only waits for the human's next message (113). */
+export const waitsForNextMessage = (item: Item) => !!item.chat && item.agent_status === WAITING_FOR_INPUT;
+
+/** The alert box of a blocked item. Not on the *Agent* tab of a chat that only waits for the next message: the human is in that chat (113). */
+export const showsBlockedBar = (item: Item, tab: Tab) => isBlocked(item) && !(tab === "agent" && waitsForNextMessage(item));
 
 export const isWorking = (item: Item) => item.agent_status === "working";
 
@@ -15,6 +25,14 @@ export const blockedKey = (item: Item) => `${itemKey(item)}|${item.agent_status}
 /** Whether a blocked alert for `item` is worth raising: not for the item open in the detail panel (`openKey`, an `itemKey`) while the page
  * has focus, since its question is on screen already. */
 export const alertsFor = (openKey: string | undefined, focused: boolean) => (item: Item) => !(focused && itemKey(item) === openKey);
+
+/** The browser notification for a blocked item. Its `tag` is the item's key, so a newer block of the same item replaces the notification still
+ * open instead of stacking a second one (114). `renotify` makes the replacement alert again: a banner that hid by itself still counts as open
+ * in the OS notification center, and without it a later block would replace it silently. */
+export const blockedNotification = (item: Item) => ({
+  title: `Workitem blocked (${item.workspace})`,
+  options: { body: `${item.dir}: ${item.agent_status}`, tag: itemKey(item), renotify: true } satisfies NotificationOptions & { renotify: boolean },
+});
 
 /** Blocked items that were not blocked with the same reason in `seen` (keys from `blockedKey`). */
 export function newlyBlocked(seen: Set<string>, items: Item[]): Item[] {

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { alertsFor, blockedKey, isBlocked, issueDone, itemKey, newlyBlocked, newlyMatching, readyToMerge } from "./boardState";
+import { alertsFor, blockedKey, blockedNotification, isBlocked, issueDone, itemKey, newlyBlocked, newlyMatching, readyToMerge } from "./boardState";
 import { Item } from "./types";
 
 let audio: AudioContext | undefined;
@@ -41,7 +41,7 @@ const matching = (items: Item[], matches: (item: Item) => boolean) => new Set(it
 /**
  * Beep, plus a notification while the page is not focused, when an item becomes blocked; a chime when its PR becomes ready to merge, a fanfare
  * when its issue becomes done. Items already in that state on first load stay quiet, and so does the item open in the detail panel
- * (`openKey`) while the page has focus. Clicking a notification calls `onOpen` with the item.
+ * (`openKey`) while the page has focus. An item has at most one notification: a newer block replaces it. Clicking a notification calls `onOpen` with the item.
  */
 export function useAlerts(items: Item[] | undefined, onOpen: (item: Item) => void, openKey: string | undefined) {
   // A notification is clicked long after it is shown, so it must call the latest `onOpen`, not the one of its render.
@@ -82,7 +82,8 @@ export function useAlerts(items: Item[] | undefined, onOpen: (item: Item) => voi
     if (focused) return;
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     for (const item of fresh) {
-      const note = new Notification(`Workitem blocked (${item.workspace})`, { body: `${item.dir}: ${item.agent_status}` });
+      const { title, options } = blockedNotification(item);
+      const note = new Notification(title, options);
       note.onclick = () => {
         window.focus();
         openRef.current(item);

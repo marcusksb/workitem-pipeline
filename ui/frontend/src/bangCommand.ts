@@ -7,8 +7,8 @@ export type BangCommand = {
   end: { x: number; y: number };
 };
 
-// A row starts a command when, after indentation and an optional Claude bullet, it reads `! ` and a non-space.
-const START = /^(\s*(?:[⏺•│-]\s+)?)!\s+(?=\S)/;
+/** A row starts a command when, after indentation and an optional Claude bullet, it reads `! ` and a non-space. */
+export const BANG_START = /^(\s*(?:[⏺•│-]\s+)?)!\s+(?=\S)/;
 
 const indentOf = (row: string) => row.length - row.trimStart().length;
 
@@ -16,18 +16,18 @@ const indentOf = (row: string) => row.length - row.trimStart().length;
  *  Claude Code hard-wraps and indents continuation rows, so they are separate rows, not soft wraps. */
 export function findBangCommand(rows: string[], cols: number, y: number): BangCommand | null {
   let first = y;
-  while (first >= 0 && !START.test(rows[first] ?? "")) {
+  while (first >= 0 && !BANG_START.test(rows[first] ?? "")) {
     if (!(rows[first] ?? "").trim()) return null;
     first--;
   }
   if (first < 0) return null;
-  const match = START.exec(rows[first])!;
+  const match = BANG_START.exec(rows[first])!;
   const bangX = match[1].length;
   const parts = [rows[first].slice(match[0].length).trimEnd()];
   let last = first;
   for (let i = first + 1; i < rows.length; i++) {
     const row = rows[i];
-    if (!row.trim() || indentOf(row) < Math.max(bangX, 1) || START.test(row)) break;
+    if (!row.trim() || indentOf(row) < Math.max(bangX, 1) || BANG_START.test(row)) break;
     const glued = rows[i - 1].length >= cols;
     parts[parts.length - 1] += glued ? "" : " ";
     parts.push(row.trim());

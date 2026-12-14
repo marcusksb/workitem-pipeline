@@ -1,7 +1,9 @@
 pub mod actions;
 pub mod api;
+pub mod artifacts;
 pub mod auth;
 pub mod bkt;
+pub mod chat;
 pub mod config;
 pub mod dispatch;
 pub mod files;
@@ -9,6 +11,7 @@ pub mod git;
 pub mod github;
 pub mod launch;
 pub mod locate;
+pub mod permissions;
 pub mod pipeline;
 pub mod questions;
 pub mod plans;
@@ -62,6 +65,10 @@ pub struct AppState {
     pub bkt: String,
     /// Claude's `projects` folder, where the transcripts of runs are (`runs.rs`).
     pub claude_projects: Option<PathBuf>,
+    /// Permission requests of chat sessions that wait for the human, by `permissions::key`.
+    pub pending: std::sync::Mutex<HashMap<String, permissions::Waiting>>,
+    /// Running `publish_artifact` calls by `artifacts::key`; a cancelled one is removed.
+    pub publishing: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl AppState {
@@ -88,6 +95,8 @@ impl AppState {
             account_errors: Default::default(),
             tokens: Default::default(),
             claude_projects: runs::projects_root(),
+            pending: Default::default(),
+            publishing: Default::default(),
             store,
         }
     }
@@ -127,18 +136,28 @@ pub fn router(state: Shared) -> Router {
         .route("/api/workitems/{workspace}/{dir}/fix", post(actions::fix))
         .route("/api/workitems/{workspace}/{dir}/session", post(actions::start_session))
         .route("/api/workitems/{workspace}/{dir}/resume", post(actions::resume_session))
+        .route("/api/workitems/{workspace}/{dir}/switch", post(actions::switch_session))
         .route("/api/workitems/{workspace}/{dir}/discuss", post(actions::discuss_brief))
         .route("/api/workitems/{workspace}/{dir}/action/{id}", post(actions::run_action))
         .route("/api/workitems/{workspace}/{dir}/remove", post(actions::remove))
         .route("/api/mcp/{workspace}/{dir}", post(questions::mcp).get(questions::mcp_stream))
+        .route("/api/mcp/{workspace}/plans/{id}", post(questions::plan_mcp).get(questions::mcp_stream))
+        .route("/api/workitems/{workspace}/{dir}/chat/permission", post(permissions::item_answer))
+        .route("/api/plans/{workspace}/{id}/chat/permission", post(permissions::plan_answer))
+        .route("/api/workitems/{workspace}/{dir}/chat/message", post(chat::item_message))
+        .route("/api/workitems/{workspace}/{dir}/chat/interrupt", post(chat::item_interrupt))
+        .route("/api/plans/{workspace}/{id}/chat/message", post(chat::plan_message))
+        .route("/api/plans/{workspace}/{id}/chat/interrupt", post(chat::plan_interrupt))
         .route("/api/workspaces/{workspace}/create", post(actions::create))
         .route("/api/sessions/{workspace}/{name}", delete(api::kill_agent_session))
         .route("/api/plans/{workspace}/{id}", get(plans::plan).delete(plans::delete))
         .route("/api/plans/{workspace}/{id}/resume", post(plans::resume))
-        // Attachments come with the request (decision 109); axum allows 2 MB by default.
+        // Attachments come with the request (decision 119); axum allows 2 MB by default.
         .route("/api/workspaces/{workspace}/plans", post(plans::create).layer(DefaultBodyLimit::max(plans::BODY_LIMIT)))
         .route("/ws/terminal/{workspace}/{dir}", get(terminal::attach_item))
         .route("/ws/session/{workspace}/{name}", get(terminal::attach_agent))
+        .route("/ws/chat/{workspace}/{dir}", get(chat::item_stream))
+        .route("/ws/chat-plan/{workspace}/{id}", get(chat::plan_stream))
         .fallback(static_files::serve)
         .layer(middleware::from_fn_with_state(state.clone(), auth::guard))
         .with_state(state)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentLine, alertsFor, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
+import { agentLine, alertsFor, blockedNotification, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, showsBlockedBar, waitsForNextMessage, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -11,6 +11,18 @@ describe("newlyBlocked", () => {
     const fresh = item({ dir: "fresh", agent_status: "blocked: c" });
     const seen = new Set([blockedKey(old), blockedKey({ ...changed, agent_status: "blocked: a" })]);
     expect(newlyBlocked(seen, [old, changed, fresh, item({ dir: "ok" })]).map((i) => i.dir)).toEqual(["changed", "fresh"]);
+  });
+});
+
+describe("blockedNotification", () => {
+  it("keeps the title and body, and tags by item so a newer block replaces the open one", () => {
+    const a = item({ workspace: "app", dir: "a", agent_status: "blocked: one" });
+    const first = blockedNotification(a);
+    expect(first.title).toBe("Workitem blocked (app)");
+    expect(first.options.body).toBe("a: blocked: one");
+    expect(first.options.renotify).toBe(true);
+    expect(blockedNotification({ ...a, agent_status: "blocked: two" }).options.tag).toBe(first.options.tag);
+    expect(blockedNotification(item({ workspace: "app", dir: "b" })).options.tag).not.toBe(first.options.tag);
   });
 });
 
@@ -526,5 +538,26 @@ describe("activeItemsSections", () => {
     const z = item({ dir: "z", title: "Z", board: "default", agent_status: "blocked: x" });
     const a = item({ dir: "a", title: "A", board: "default", agent_status: "blocked: x" });
     expect(activeItemsSections([b, z, a], pipelines).blocked.map((i) => i.dir)).toEqual(["a", "z", "b"]);
+  });
+});
+
+describe("showsBlockedBar", () => {
+  const turnEnd = "blocked: waiting for input";
+  it("hides the turn-end wait of a chat session on the agent tab", () => {
+    expect(showsBlockedBar(item({ chat: true, agent_status: turnEnd }), "agent")).toBe(false);
+  });
+  it("keeps it on other tabs, for terminal sessions and for other blocked reasons", () => {
+    expect(showsBlockedBar(item({ chat: true, agent_status: turnEnd }), "brief")).toBe(true);
+    expect(showsBlockedBar(item({ chat: false, agent_status: turnEnd }), "agent")).toBe(true);
+    expect(showsBlockedBar(item({ chat: true, agent_status: "blocked: permission: Bash ls" }), "agent")).toBe(true);
+    expect(showsBlockedBar(item({ chat: true, agent_status: "blocked: cannot switch x: y" }), "agent")).toBe(true);
+  });
+  it("shows nothing for an item that is not blocked", () => {
+    expect(showsBlockedBar(item({ chat: true, agent_status: "working" }), "agent")).toBe(false);
+  });
+  it("waitsForNextMessage only for a chat's turn-end wait", () => {
+    expect(waitsForNextMessage(item({ chat: true, agent_status: turnEnd }))).toBe(true);
+    expect(waitsForNextMessage(item({ chat: false, agent_status: turnEnd }))).toBe(false);
+    expect(waitsForNextMessage(item({ chat: true, agent_status: "blocked: permission: Bash ls" }))).toBe(false);
   });
 });
