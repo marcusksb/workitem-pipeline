@@ -364,6 +364,37 @@ test("the top bar's toggle switches light and dark and the choice survives a rel
   await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
 });
 
+test("the bell counts unread notifications and opening the inbox clears it", async ({ page }) => {
+  await page.goto(base);
+  // The open dialog hides the page from the accessibility tree, so the bell is found by its class.
+  const bell = page.locator(".notification-bell");
+  await expect(bell).toBeVisible();
+  const entry = (id: string, dir: string, title: string, text: string) => ({ id, kind: "blocked", workspace: "demo", dir, title, text, at: Date.now(), read: false });
+  await page.evaluate(
+    (entries) => localStorage.setItem("workload.inbox", JSON.stringify(entries)),
+    [entry("a", "T-1-demo", "Demo blocked item", "Blocked: need your answer"), entry("b", "gone", "Gone item", "Blocked: old")],
+  );
+  await page.reload();
+  await expect(bell).toHaveAttribute("aria-label", "Notifications, 2 unread");
+  await expect(page).toHaveTitle("(2) Workload");
+
+  await bell.click();
+  const inbox = page.getByRole("dialog", { name: "Notifications" });
+  await expect(inbox.locator(".notification")).toHaveCount(2);
+  await expect(inbox.locator(".notification.unread")).toHaveCount(2);
+  await expect(inbox.locator(".notification").nth(1)).toContainText("removed");
+  await expect(bell).toHaveAttribute("aria-label", "Notifications");
+  await expect(page.locator(".notification-badge")).toHaveCount(0);
+  await expect(page).toHaveTitle("Workload");
+
+  await inbox.getByRole("button", { name: /Demo blocked item/ }).click();
+  await expect(inbox).toHaveCount(0);
+  await expect(page.locator(".detail")).toContainText("Demo blocked item");
+  await bell.click();
+  await expect(page.getByRole("dialog", { name: "Notifications" }).locator(".notification.unread")).toHaveCount(0);
+  await page.evaluate(() => localStorage.removeItem("workload.inbox"));
+});
+
 test("the sidebar opens the workspace's settings, watchers and a new plan", async ({ page }) => {
   await page.goto(base);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
