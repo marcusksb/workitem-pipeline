@@ -2,7 +2,6 @@ import { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { agentTerminal } from "./api";
 import { itemKey } from "./boardState";
-import { Dialog } from "./Dialog";
 import { InboxEntry, InboxKind, timeAgo } from "./notifications";
 import { QUIPS } from "./quips";
 import { Item } from "./types";
@@ -37,16 +36,20 @@ type Props = {
   onClose: () => void;
 };
 
-/** Every notification, newest first, in one list for all workspaces (decision 120). A click opens the row's item, or a create session's terminal. */
+/**
+ * The panel under the bell: every notification, newest first, in one list for all workspaces (decision 120). A click opens the row's item,
+ * or a create session's terminal, and closes the panel.
+ */
 export function NotificationInbox({ entries, highlight, items, onOpen, onClose }: Props) {
   const byKey = new Map((items ?? []).map((item) => [itemKey(item), item]));
   const now = Date.now();
   return (
-    <Dialog title="Notifications" onClose={onClose} className="notification-inbox max-w-[560px]">
+    <>
+      <h2 className="border-b border-border px-4 py-2.5 text-[15px] font-semibold">Notifications</h2>
       {entries.length === 0 ? (
-        <p className="text-[15px] text-muted-foreground">No notifications yet.</p>
+        <p className="px-4 py-6 text-[15px] text-muted-foreground">No notifications yet.</p>
       ) : (
-        <ul className="-mx-2 grid max-h-[60vh] gap-1 overflow-y-auto px-2">
+        <ul className="grid min-h-0 gap-1 overflow-y-auto p-2">
           {entries.map((entry) => {
             const item = entry.dir ? byKey.get(`${entry.workspace}/${entry.dir}`) : undefined;
             const removed = !!entry.dir && !!items && !item;
@@ -98,6 +101,6 @@ export function NotificationInbox({ entries, highlight, items, onOpen, onClose }
           })}
         </ul>
       )}
-    </Dialog>
+    </>
   );
 }

@@ -291,7 +291,9 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
           onCreated={reload}
           container={mainArea}
           unread={inbox.unread}
-          onInbox={inbox.open}
+          inboxOpen={inbox.opened}
+          onInboxOpen={inbox.setOpen}
+          inbox={<NotificationInbox entries={inbox.entries} highlight={inbox.highlight} items={items} onOpen={open} onClose={inbox.close} />}
           boardItems={shown.filter((item) => item.board === activeBoard).length}
           onBoardChanged={reload}
           onBoardDeleted={() => {
@@ -360,7 +362,6 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
           )}
         </main>
       </div>
-      {inbox.opened && <NotificationInbox entries={inbox.entries} highlight={inbox.highlight} items={items} onOpen={open} onClose={inbox.close} />}
       {searching && <QuickSearch items={items ?? []} actions={actions} showWorkspace={(workspaces?.length ?? 0) > 1} onOpen={openFound} onClose={() => setSearching(false)} />}
     </div>
   );

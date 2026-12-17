@@ -57,16 +57,11 @@ export function useInbox(items: Item[] | undefined, pipelines: Pipelines | undef
     [add],
   );
 
-  return {
-    entries,
-    unread,
-    opened,
-    highlight,
-    open: () => setOpened(true),
-    close: () => {
-      setOpened(false);
-      setHighlight(new Set());
-    },
-    addWaiting,
+  /** The panel under the bell opens or closes; closing drops the highlight. */
+  const setOpen = (open: boolean) => {
+    setOpened(open);
+    if (!open) setHighlight(new Set());
   };
+
+  return { entries, unread, opened, highlight, setOpen, close: () => setOpen(false), addWaiting };
 }
