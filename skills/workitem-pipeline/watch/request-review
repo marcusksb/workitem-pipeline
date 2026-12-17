@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Column watcher for the PR stage: ask another board to review each item's PR (decision 119).
+
+  request-review --board <review board>
+
+Runs with the context the backend sets (WORKITEM_DIR_ROOT, WORKITEM_BOARD, WORKITEM_STAGE,
+WORKITEM_MOVE) and the items of the column as a JSON array on stdin.
+
+For each item it rereads the file and skips one that left the stage or board, has
+`review_item:` already, has no `pr:` yet (tried again next run), or whose PR is merged or closed.
+Otherwise it looks for an item of the review board with the same PR; when there is none it writes
+one on that board's `entry`, in folder `pr-<n>` (`pr-<repo>-<n>` when `pr-<n>` holds another
+repo's PR), shaped like the review boards' own workitem-create writes it, with `review_of:
+<source dir>`. Then it sets `review_item: <dir>` on the source item, which is never cleared, so an
+item that re-enters the stage, or whose review item a human removed, gets no second one. It calls
+no PR host: the number comes from the link (`workitem_pr.parse`).
+"""
+import json, os, sys
+from datetime import datetime, timezone
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.environ["WORKITEM_MOVE"]) if "WORKITEM_MOVE" in os.environ
+                else os.path.join(os.path.dirname(os.path.realpath(__file__)), "../bin"))
+from workitem_fields import read_fields, set_fields  # noqa: E402
+from workitem_pr import parse  # noqa: E402
+
+USAGE = "usage: request-review --board <review board>"
+DONE = ("merged", "closed")
+
+
+def same_pr(a, b):
+    return a is not None and b is not None and (a.host.lower(), a.owner.lower(), a.repo.lower(), a.number) == \
+        (b.host.lower(), b.owner.lower(), b.repo.lower(), b.number)
+
+
+def stamp(now):
+    return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def review_text(source_dir, fields, link, board, entry, now):
+    title = f"Review PR #{link.number}: {fields.get('title') or source_dir}"
+    head = {
+        "title": title, "type": "review", "source": "text", "issue": "none", "system_error": "none",
+        "pr": link.url, "worktree_needed": "false", "pr_mode": "none", "stage": entry, "board": board,
+        "approved": "false", "agent_status": "ok", "created": stamp(now), "created_by": "request-review",
+        "review_of": source_dir,
+    }
+    summary = f"Review {link.url}, opened for workitem `{source_dir}` on board `{fields.get('board', '')}`."
+    issue = fields.get("issue") or "none"
+    if issue != "none":
+        summary += f" Issue: {issue}."
+    front = "".join(f"{k}: {v}\n" for k, v in head.items())
+    return f"---\n{front}---\n\n# {title}\n\n## Summary\n\n{summary}\n\n## Focus\n\nNone given.\n"
+
+
+class Requester:
+    def __init__(self, board, now):
+        self.root = os.environ["WORKITEM_DIR_ROOT"]
+        self.own_board = os.environ.get("WORKITEM_BOARD", "")
+        self.stage = os.environ.get("WORKITEM_STAGE", "")
+        self.board = board
+        self.now = now
+        if board == self.own_board:
+            sys.exit(f"request-review: --board {board} is this item's own board")
+        path = os.path.join(self.root, "boards", f"{board}.json")
+        try:
+            with open(path) as f:
+                self.entry = json.load(f).get("entry")
+        except (OSError, ValueError) as e:
+            sys.exit(f"request-review: cannot read board {board}: {e}")
+        if not self.entry:
+            sys.exit(f"request-review: board {board} has no entry stage")
+
+    def item(self, name):
+        return os.path.join(self.root, name, "workitem.md")
+
+    def existing(self, link):
+        """The folder of a review board item for this PR, or None."""
+        for name in sorted(os.listdir(self.root)):
+            path = self.item(name)
+            if not os.path.isfile(path):
+                continue
+            fields = read_fields(path)
+            if fields.get("board") == self.board and same_pr(parse(fields.get("pr")), link):
+                return name
+        return None
+
+    def create(self, source_dir, fields, link):
+        """Writes the review item and returns its folder, or None when both names are taken."""
+        for name in (f"pr-{link.number}", f"pr-{link.repo}-{link.number}"):
+            folder = os.path.join(self.root, name)
+            try:
+                os.mkdir(folder)  # the lock against another run picking the same name
+            except FileExistsError:
+                if os.path.exists(self.item(name)):
+                    continue  # another item; an empty folder is a run that stopped before writing
+            path = self.item(name)
+            tmp = f"{path}.{os.getpid()}.tmp"
+            with open(tmp, "w") as f:
+                f.write(review_text(source_dir, fields, link, self.board, self.entry, self.now))
+            os.replace(tmp, path)
+            return name
+        return None
+
+    def check(self, name):
+        path = self.item(name)
+        try:
+            fields = read_fields(path)
+        except OSError:
+            return  # removed meanwhile
+        if fields.get("board") != self.own_board or (self.stage and fields.get("stage") != self.stage):
+            return
+        if fields.get("review_item") or not fields.get("pr") or fields.get("pr_state") in DONE:
+            return
+        link = parse(fields["pr"])
+        if link is None:
+            print(f"cannot request a review for {name}: {fields['pr']} is not a pull request link", file=sys.stderr)
+            return
+        review = self.existing(link)
+        if review:
+            print(f"{name}: linked review item {review}")
+        else:
+            review = self.create(name, fields, link)
+            if review is None:
+                print(f"cannot request a review for {name}: pr-{link.number} and pr-{link.repo}-{link.number} "
+                      "hold other PRs", file=sys.stderr)
+                return
+            print(f"{name}: created review item {review} on {self.board}")
+        set_fields(path, {"review_item": review})
+
+
+def main(argv, now=None):
+    board = None
+    args = iter(argv)
+    for flag in args:
+        if flag == "--board":
+            board = next(args, None)
+        else:
+            sys.exit(f"unknown option {flag}\n{USAGE}")
+    if not board:
+        sys.exit(USAGE)
+    requester = Requester(board, now or datetime.now(timezone.utc))
+    for item in json.load(sys.stdin):
+        requester.check(item["dir"])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
