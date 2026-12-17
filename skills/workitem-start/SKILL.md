@@ -112,7 +112,7 @@ Read `pr_mode` from the frontmatter.
 
 `<next>` is the stage marked `(default)` under "Allowed next stages" in your prompt (`in_review` on the bundled board). Only when `<next>` is `in_review` does this skill mark the PR ready. Otherwise the stage before `in_review` (a self-review or QA stage) does it, and the PR stays a draft here.
 
-- `none` → no PR. If `<next>` is not `in_review`, run `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-move <workitem-dir> <next>` once rubocop and the specs pass (it also sets `agent_status: ok`). Otherwise skip this step.
+- `none` → no PR. Once rubocop and the specs pass (if the change touched code), run `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-move <workitem-dir> <next>` (it also sets `agent_status: ok`), also when `<next>` is `in_review`: the PR stage's watcher passes an item with `pr_mode: none` on to its `on_merge` stage. Never end without moving: the dispatcher would start this handler again until the item is blocked.
 - `draft` or `ready` → this repo's own rule is to **always** create PRs as drafts regardless of `pr_mode`; if `pr_mode: ready`, tell the user about the conflict and default to draft unless they explicitly override.
 - The PR body must carry the line `python3 ~/.claude/skills/workitem-pipeline/bin/workitem-issue pr-line <workitem file>` prints (`Closes owner/repo#123` for a GitHub issue, so the merge closes it; the key for Jira; nothing without an issue).
 - As soon as the PR is opened, write its URL into the workitem frontmatter as a new `pr:` field — the board's PR watchers need it to find this PR later.
