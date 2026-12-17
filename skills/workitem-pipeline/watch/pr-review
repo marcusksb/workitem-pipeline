@@ -16,6 +16,8 @@ session is gone the script stamps pr_fix_ended_at and waits until pr-status read
 is still red then pushed nothing, and the item is blocked; a conflict fixer whose head still
 conflicts is started again until its attempts run out, then the item is blocked. While an
 item is blocked its heads and attempts are forgotten, so clearing the block tries again.
+An idle item without a PR link and with pr_mode none has no PR to wait for, so it moves to
+WORKITEM_ON_MERGE at once (decision 119).
 """
 import json, os, subprocess, sys
 from datetime import datetime, timezone
@@ -100,6 +102,12 @@ def decide(fields, busy, max_attempts, stamp):
     return updates, None
 
 
+def passes_without_pr(fields, busy):
+    """An item that will never have a PR: idle, pr_mode none, no PR link. Pure, for tests."""
+    return (not busy and unquote(fields.get("agent_status") or "ok") == "ok"
+            and fields.get("pr_mode") == "none" and not fields.get("pr", "").startswith("http"))
+
+
 class Watcher:
     def __init__(self, max_attempts):
         self.max_attempts = max_attempts
@@ -128,6 +136,12 @@ class Watcher:
             return
         set_fields(path, updates)
 
+    def check_without_pr(self, item):
+        name = item["dir"]
+        path = os.path.join(self.root, name, "workitem.md")
+        if self.on_merge and passes_without_pr(read_fields(path), name in self.busy):
+            subprocess.run([sys.executable, self.move, path, self.on_merge], capture_output=True)
+
 
 def main(argv):
     max_attempts = 3
@@ -143,6 +157,8 @@ def main(argv):
     for item in json.load(sys.stdin):
         if item["pr"].startswith("http"):
             watcher.check(item)
+        else:
+            watcher.check_without_pr(item)
 
 
 if __name__ == "__main__":

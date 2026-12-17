@@ -31,6 +31,20 @@ class StateTest(unittest.TestCase):
         self.assertEqual(decide(agent_status='"waiting: ci"', pr_merge="conflicting"), ({}, None))
 
 
+class WithoutPrTest(unittest.TestCase):
+    def test_an_idle_item_with_pr_mode_none_and_no_pr_passes(self):
+        self.assertTrue(pr.passes_without_pr({"agent_status": "ok", "pr_mode": "none"}, False))
+
+    def test_an_item_that_has_or_will_have_a_pr_waits(self):
+        self.assertFalse(pr.passes_without_pr({"agent_status": "ok", "pr_mode": "draft"}, False))
+        self.assertFalse(pr.passes_without_pr({"agent_status": "ok"}, False))
+        self.assertFalse(pr.passes_without_pr({"agent_status": "ok", "pr_mode": "none", "pr": "https://x/pull/1"}, False))
+
+    def test_a_busy_or_not_idle_item_waits(self):
+        self.assertFalse(pr.passes_without_pr({"agent_status": "ok", "pr_mode": "none"}, True))
+        self.assertFalse(pr.passes_without_pr({"agent_status": "blocked: x", "pr_mode": "none"}, False))
+
+
 class FixerTest(unittest.TestCase):
     def test_conflict_comes_before_red_ci_and_resets_the_streak(self):
         updates, action = decide(pr_merge="conflicting", pr_ci_fix="failing", pr_fix_attempts="2")
