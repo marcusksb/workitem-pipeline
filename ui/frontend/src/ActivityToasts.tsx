@@ -24,8 +24,9 @@ const sessionKey = (session: AgentSession) => `${session.workspace}/${session.na
  * newest on top, with confetti when an item is done. Toasts leave when their countdown bar runs out (paused while hovered); blocked ones stay. Clicking one calls `onOpen`.
  * The item open in the detail panel (`openKey`) gets no blocked toast while the page has focus.
  * Above them, outside the "+N more" count, one toast per `wi-new-*` create session (decision 75, see `nextCreateToasts`); × on the toast of a dead one kills it (`killsOnClose`).
+ * `onWaiting` gets each create session that starts waiting for an answer, as it beeps, for the notification inbox.
  */
-export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey }: { items: Item[] | undefined; sessions: AgentSession[] | undefined; pipelines: Pipelines | undefined; onOpen: (item: Item) => void; openKey: string | undefined }) {
+export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, onWaiting }: { items: Item[] | undefined; sessions: AgentSession[] | undefined; pipelines: Pipelines | undefined; onOpen: (item: Item) => void; openKey: string | undefined; onWaiting: (session: AgentSession) => void }) {
   const before = useRef<Item[]>(undefined);
   const nextId = useRef(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -66,7 +67,9 @@ export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey }: 
     const previous = createsRef.current;
     const next = nextCreateToasts(previous, sessions.filter((s) => !leftCreates.current.has(sessionKey(s))), items, itemsPolled);
     const startsWaiting = (toast: CreateToast) => toast.state === "waiting" && previous.find((p) => sessionKey(p.session) === sessionKey(toast.session))?.state !== "waiting";
-    if (next.some(startsWaiting)) beep();
+    const waiting = next.filter(startsWaiting);
+    if (waiting.length > 0) beep();
+    for (const toast of waiting) onWaiting(toast.session);
     createsRef.current = next;
     setCreates(next);
   }, [sessions, items]);
