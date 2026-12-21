@@ -301,11 +301,19 @@ describe("flushes", () => {
   });
 
   it("is false while a sent message waits behind a turn Claude Code started itself", () => {
-    const wakeup = { type: "user", isSynthetic: true, message: { role: "user", content: "wake up" } };
+    const wakeup = { type: "user", wakeup_source: "loop_wakeup", message: { role: "user", content: "wake up" } };
     const sent = withSent(fold(user("a"), result, live), "b");
     const after = applyLines(sent, [JSON.stringify(wakeup), JSON.stringify(result)]);
     expect(after.sent).toEqual(["b"]);
     expect(flushes(after, true)).toBe(false);
+  });
+
+  it("is true after a live result of a skill command whose instructions came before its echo", () => {
+    const skill = { type: "user", isSynthetic: true, message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: ..." }] } };
+    const sent = withSent(fold(user("a"), result, live), "/monitor-pr 1");
+    const after = applyLines(sent, [JSON.stringify(skill), JSON.stringify(user("<command-message>monitor-pr</command-message>")), JSON.stringify(result)]);
+    expect(after.sent).toEqual([]);
+    expect(flushes(after, true)).toBe(true);
   });
 
   it("is false while a turn runs or a sent message waits", () => {

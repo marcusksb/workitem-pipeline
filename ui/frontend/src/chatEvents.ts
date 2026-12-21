@@ -140,7 +140,8 @@ function foldLine(draft: ChatState, line: string) {
   // the command a `/loop` wake-up runs, a background task's notification. A wake-up or a
   // notification starts a turn, so it still counts as running.
   if (event.type === "user" && (event.isSynthetic || event.wakeup_source || event.origin)) {
-    if (!draft.running) draft.background = true;
+    // Only a wake-up or a notification starts a turn of Claude Code's own: a skill's instructions follow the human's command.
+    if (!draft.running && (event.wakeup_source || event.origin)) draft.background = true;
     draft.running = true;
     return;
   }

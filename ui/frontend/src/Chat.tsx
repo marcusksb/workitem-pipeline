@@ -59,7 +59,8 @@ export function Chat({ target }: { target: ChatTarget }) {
       socket = new WebSocket(chatSocketUrl(JSON.parse(key) as ChatTarget));
       socket.onopen = () => {
         queue = [];
-        setState(emptyChat);
+        // `ends` survives: a send in flight compares it with the count from before its POST.
+        setState((state) => ({ ...emptyChat, ends: state.ends }));
         setError(undefined);
         // A message queued before the run was known may belong to the socket that closed: this one can follow another run.
         setQueued((queued) => (queued && !queued.failed && queued.conversation === undefined ? { ...queued, failed: true } : queued));
