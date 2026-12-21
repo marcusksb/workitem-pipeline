@@ -10,9 +10,6 @@ export function composerHeight(scrollHeight: number, space: number, min = 0): { 
   return { height: Math.max(min, Math.min(scrollHeight, max)), scrolls: scrollHeight > max };
 }
 
-/** A composer sends text that is not only whitespace, once at a time. */
-export const canSend = (input: string, busy: boolean) => !busy && input.trim().length > 0;
-
 /** The workspace a plan goes to: the one picked while it is still in view, else the first. */
 export const composerWorkspace = (picked: string | undefined, workspaces: string[]) =>
   picked !== undefined && workspaces.includes(picked) ? picked : workspaces[0];

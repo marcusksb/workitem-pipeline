@@ -3,7 +3,9 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
-import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, requestedCommand, runRequest, typedCommand, ToolCall, toolSummary, Turn, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, requestedCommand, runRequest, typedCommand, ToolCall, toolSummary, Turn, flushes, isBusy, withSent } from "./chatEvents";
+import { Attachments } from "./Composer";
+import { canSendWith, useImagePaste, withImages } from "./imagePaste";
 import { IconArrowUp, IconStop } from "./icons";
 import { chatLinks } from "./markdownLinks";
 import { ErrorText, prose } from "./parts";
@@ -13,6 +15,17 @@ import { cn } from "@/lib/utils";
 /** Unsent text per chat (its target as JSON). Switching tabs or items unmounts the chat; the draft waits here until the page reloads. */
 const drafts = new Map<string, string>();
 
+/** The message queued while a turn runs, per chat. Kept here for the same reason as the drafts. `conversation`: the run it
+ *  was queued in; `failed`: it was not sent (the send failed, or that run ended), so it waits for the human. */
+type Queued = { text: string; conversation?: string; failed?: boolean };
+const queues = new Map<string, Queued>();
+
+/** What a typed text sends: `!cmd` is a request to run it. */
+const outgoing = (text: string) => {
+  const command = typedCommand(text);
+  return command ? runRequest(command) : text;
+};
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The conversation of a headless Claude session (decision 106): its history, then what Claude appends. The stream is
@@ -20,10 +33,13 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function Chat({ target }: { target: ChatTarget }) {
   const [state, setState] = useState<ChatState>(emptyChat);
   const [error, setError] = useState<string>();
+  const [queued, setQueued] = useState<Queued | undefined>(() => queues.get(JSON.stringify(target)));
   const list = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const key = JSON.stringify(target);
   const running = isBusy(state);
+  const ends = useRef(state.ends);
+  ends.current = state.ends;
   const lastUser = state.turns.map((turn) => turn.kind).lastIndexOf("user");
 
   useEffect(() => {
@@ -43,8 +59,11 @@ export function Chat({ target }: { target: ChatTarget }) {
       socket = new WebSocket(chatSocketUrl(JSON.parse(key) as ChatTarget));
       socket.onopen = () => {
         queue = [];
-        setState(emptyChat);
+        // `ends` survives: a send in flight compares it with the count from before its POST.
+        setState((state) => ({ ...emptyChat, ends: state.ends }));
         setError(undefined);
+        // A message queued before the run was known may belong to the socket that closed: this one can follow another run.
+        setQueued((queued) => (queued && !queued.failed && queued.conversation === undefined ? { ...queued, failed: true } : queued));
       };
       socket.onmessage = (event) => {
         if (typeof event.data !== "string") return;
@@ -64,6 +83,11 @@ export function Chat({ target }: { target: ChatTarget }) {
     };
   }, [key]);
 
+  useEffect(() => {
+    if (queued) queues.set(key, queued);
+    else queues.delete(key);
+  }, [key, queued]);
+
   // Follow the end of the conversation, unless the human scrolled up to read.
   useLayoutEffect(() => {
     const element = list.current;
@@ -75,8 +99,9 @@ export function Chat({ target }: { target: ChatTarget }) {
     async (text: string) => {
       setError(undefined);
       try {
+        const before = ends.current;
         await chatApi.message(target, text);
-        setState((state) => withSent(state, text));
+        setState((state) => withSent(state, text, before));
         return true;
       } catch (e) {
         setError(message(e));
@@ -85,6 +110,22 @@ export function Chat({ target }: { target: ChatTarget }) {
     },
     [key],
   );
+
+  // A message queued during a turn goes out once the turn has ended, and only into the run it was queued in.
+  useEffect(() => {
+    if (!queued || queued.failed || !state.live) return;
+    if (queued.conversation === undefined) return setQueued({ ...queued, conversation: state.conversation });
+    if (queued.conversation !== state.conversation) return setQueued({ ...queued, failed: true });
+    if (!flushes(state, true)) return;
+    setQueued(undefined);
+    void send(outgoing(queued.text)).then((ok) => {
+      if (ok) return;
+      // Written here too: after an unmount, setQueued does nothing.
+      const failed = { ...queued, failed: true };
+      queues.set(key, failed);
+      setQueued(failed);
+    });
+  }, [key, state, queued, send]);
 
   // Stable, so a memoized TurnView re-renders only for a turn that changed.
   const onRun = useCallback((command: string) => void send(runRequest(command)), [send]);
@@ -119,21 +160,22 @@ export function Chat({ target }: { target: ChatTarget }) {
             onAnswer={onAnswer}
           />
         ))}
-        {state.sent.map((text, index) => (
-          <UserBubble key={index} text={text} pending />
-        ))}
         {state.requests.map((request) => (
           <RequestCard key={request.id} request={request} target={target} onError={setError} />
         ))}
-        {state.turns.length === 0 && state.requests.length === 0 && state.sent.length === 0 ? (
+        {/* The running turn's state goes above the messages waiting for it (a start's first message, 122, or one sent meanwhile). */}
+        {state.turns.length === 0 && state.requests.length === 0 ? (
           // Claude echoes the first message only once it has started up, which takes a few seconds.
           <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Starting the session…</div>
         ) : (
           running && state.requests.length === 0 && <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Working…</div>
         )}
+        {state.sent.map((text, index) => (
+          <UserBubble key={index} text={text} pending />
+        ))}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <Composer draftKey={key} running={running} model={state.model} onSend={send} onStop={() => void stop()} />
+      <Composer draftKey={key} workspace={target.workspace} running={running} queued={queued} onQueue={(text) => setQueued({ text, conversation: state.conversation })} onUnqueue={() => setQueued(undefined)} model={state.model} onSend={send} onStop={() => void stop()} />
     </div>
   );
 }
@@ -397,9 +439,32 @@ function QuestionCard({
 }
 
 /** The input: Enter sends, Shift+Enter makes a newline, and it grows with its text. */
-function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: string; running: boolean; model?: string; onSend: (text: string) => Promise<boolean>; onStop: () => void }) {
+function Composer({
+  draftKey,
+  workspace,
+  running,
+  queued,
+  model,
+  onSend,
+  onQueue,
+  onUnqueue,
+  onStop,
+}: {
+  draftKey: string;
+  workspace: string;
+  running: boolean;
+  queued?: Queued;
+  model?: string;
+  onSend: (text: string) => Promise<boolean>;
+  onQueue: (text: string) => void;
+  onUnqueue: () => void;
+  onStop: () => void;
+}) {
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
+  const pasted = useImagePaste(workspace);
+  // Set from Send until the message is accepted, so a second Enter cannot send the same images again.
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     if (text) drafts.set(draftKey, text);
     else drafts.delete(draftKey);
@@ -419,39 +484,80 @@ function Composer({ draftKey, running, model, onSend, onStop }: { draftKey: stri
   }, [text]);
   const submit = () => {
     const sent = text.trim();
-    // While a turn runs, Stop replaces Send and Enter sends nothing.
-    if (!sent || running) return;
+    // While a turn runs, Enter queues one message (it goes out when the turn ends; it replaces one not sent); Stop stays the button.
+    // While one waits, or a send is under way, Enter does nothing, so messages go out in the order they were typed.
+    if (!canSendWith(text, pasted.images.length, sending || (!!queued && !queued.failed), pasted.uploading)) return;
+    // The images' lines make the text more than one line, so a `!cmd` with an image goes out as text (typedCommand).
+    const message = withImages(sent, pasted.paths);
+    const ids = pasted.images.map((i) => i.id);
     setText("");
-    // A message that was not sent comes back, unless the human already typed another.
-    const command = typedCommand(sent);
-    void onSend(command ? runRequest(command) : sent).then((ok) => ok || setText((current) => current || sent));
+    if (running) {
+      // The queued text names the images, so the input lets them go; Remove brings their lines back as text.
+      pasted.remove(...ids);
+      return onQueue(message);
+    }
+    setSending(true);
+    // A message that was not sent comes back, unless the human already typed another; its images stay until it is sent,
+    // and images pasted meanwhile stay for the next message.
+    void onSend(outgoing(message)).then((ok) => {
+      setSending(false);
+      if (ok) pasted.remove(...ids);
+      else setText((current) => current || sent);
+    });
+  };
+  /** Takes the queued message back into the input, before what is typed there. */
+  const unqueue = () => {
+    if (queued) setText((current) => (current ? `${queued.text}\n${current}` : queued.text));
+    onUnqueue();
   };
   const round = "grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-opacity outline-none hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40";
   // Styled like the plan composer: a floating card, the text on top, a row with the model and a round button below.
   return (
     <div className="flex flex-col gap-1 rounded-2xl border border-border bg-card p-3 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.3),0_2px_8px_-2px_rgb(0_0_0/0.08)]">
+      {queued && (
+        <div className="flex items-start gap-2 rounded-lg bg-muted px-2.5 py-1.5 text-[13px]" data-testid="queued-message">
+          <span className="shrink-0 font-semibold">{queued.failed ? "Not sent" : "Queued"}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground" title={queued.text}>
+            {queued.text}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer text-muted-foreground underline hover:text-foreground"
+            onClick={unqueue}
+          >
+            Remove
+          </button>
+        </div>
+      )}
       <textarea
         ref={area}
         rows={1}
         value={text}
         aria-label="Message"
-        placeholder="Message the agent (Enter sends, Shift+Enter for a new line)"
+        placeholder={running ? "Enter queues the message until the agent is done (Shift+Enter for a new line)" : "Message the agent (Enter sends, Shift+Enter for a new line)"}
         className="min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground"
         onChange={(event) => setText(event.target.value)}
+        onPaste={pasted.onPaste}
         onKeyDown={(event) => {
           if (inputKey(event.nativeEvent) !== "send") return;
           event.preventDefault();
           submit();
         }}
       />
+      <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} disabled={sending} />
       <div className="flex items-center gap-2">
         <p className="flex-1 truncate px-1.5 text-[13px] leading-snug text-muted-foreground">{model && `Model: ${model}`}</p>
         {running ? (
-          <button type="button" aria-label="Stop" title="Stop" onClick={onStop} className={cn(round, "bg-destructive text-destructive-foreground")}>
+          <button type="button" aria-label="Stop" title="Stop" onClick={() => {
+              // Stop halts the agent, so a queued message must not start the next turn.
+              if (queued && !queued.failed) unqueue();
+              onStop();
+            }}
+            className={cn(round, "bg-destructive text-destructive-foreground")}>
             <IconStop />
           </button>
         ) : (
-          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!text.trim()} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
+          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!canSendWith(text, pasted.images.length, sending, pasted.uploading)} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
             <IconArrowUp />
           </button>
         )}

@@ -5,10 +5,12 @@ type Launched = { session: string };
 export class Unauthorized extends Error {}
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  // A file goes as it is, under its own type; anything else as JSON.
+  const raw = body instanceof Blob;
   const response = await fetch(url, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? undefined : { "Content-Type": raw ? body.type : "application/json" },
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
   if (response.status === 401 && url !== "/api/login") {
     throw new Unauthorized();
@@ -62,7 +64,7 @@ export const api = {
   clearBlocked: (item: Item) => request<void>("POST", `${itemUrl(item)}/clear-blocked`),
   killSession: (item: Item) => request<void>("POST", `${itemUrl(item)}/kill-session`),
   start: (item: Item) => request<Launched>("POST", `${itemUrl(item)}/start`),
-  startSession: (item: Item) => request<Launched>("POST", `${itemUrl(item)}/session`),
+  startSession: (item: Item, message?: string) => request<Launched>("POST", `${itemUrl(item)}/session`, message ? { message } : undefined),
   resumeSession: (item: Item, sessionId: string) => request<Launched>("POST", `${itemUrl(item)}/resume`, { session_id: sessionId }),
   switchSession: (item: Item, to: "terminal" | "chat") => request<Launched>("POST", `${itemUrl(item)}/switch`, { to }),
   discussBrief: (item: Item) => request<Launched>("POST", `${itemUrl(item)}/discuss`),
@@ -72,6 +74,7 @@ export const api = {
     request<Launched>("POST", `/api/workspaces/${segment(workspace)}/create`, { input, board }),
   fixBoard: (workspace: string, board: string) => request<Launched>("POST", `/api/workspaces/${segment(workspace)}/boards/${segment(board)}/fix`),
   plan: (workspace: string, id: string) => request<PlanDetail>("GET", planUrl(workspace, id)),
+  uploadImage: (workspace: string, image: Blob) => request<{ path: string }>("POST", `/api/workspaces/${segment(workspace)}/attachments`, image),
   createPlan: (workspace: string, input: string) =>
     request<{ id: string }>("POST", `/api/workspaces/${segment(workspace)}/plans`, { input }),
   resumePlan: (plan: Plan) => request<void>("POST", `${planUrl(plan.workspace, plan.id)}/resume`),

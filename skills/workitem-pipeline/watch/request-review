@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Column watcher for the PR stage: ask another board to review each item's PR (decision 119).
+"""Column watcher for the PR stage: ask another board to review each item's PR (decision 123).
 
   request-review --board <review board>
 
