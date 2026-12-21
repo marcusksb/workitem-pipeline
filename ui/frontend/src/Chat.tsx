@@ -4,6 +4,8 @@ import remarkGfm from "remark-gfm";
 import { chatApi, ChatTarget, chatSocketUrl } from "./api";
 import { copyText } from "./bangCommand";
 import { answerMessage, applyLines, bangCommands, ChatState, editsOf, emptyChat, inputKey, PermissionRequest, questionsOf, requestedCommand, runRequest, typedCommand, ToolCall, toolSummary, Turn, flushes, isBusy, withSent } from "./chatEvents";
+import { Attachments } from "./Composer";
+import { canSendWith, useImagePaste, withImages } from "./imagePaste";
 import { IconArrowUp, IconStop } from "./icons";
 import { chatLinks } from "./markdownLinks";
 import { ErrorText, prose } from "./parts";
@@ -168,7 +170,7 @@ export function Chat({ target }: { target: ChatTarget }) {
         )}
       </div>
       {error && <ErrorText>{error}</ErrorText>}
-      <Composer draftKey={key} running={running} queued={queued} onQueue={(text) => setQueued({ text, conversation: state.conversation })} onUnqueue={() => setQueued(undefined)} model={state.model} onSend={send} onStop={() => void stop()} />
+      <Composer draftKey={key} workspace={target.workspace} running={running} queued={queued} onQueue={(text) => setQueued({ text, conversation: state.conversation })} onUnqueue={() => setQueued(undefined)} model={state.model} onSend={send} onStop={() => void stop()} />
     </div>
   );
 }
@@ -434,6 +436,7 @@ function QuestionCard({
 /** The input: Enter sends, Shift+Enter makes a newline, and it grows with its text. */
 function Composer({
   draftKey,
+  workspace,
   running,
   queued,
   model,
@@ -443,6 +446,7 @@ function Composer({
   onStop,
 }: {
   draftKey: string;
+  workspace: string;
   running: boolean;
   queued?: Queued;
   model?: string;
@@ -453,6 +457,9 @@ function Composer({
 }) {
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
+  const pasted = useImagePaste(workspace);
+  // Set from Send until the message is accepted, so a second Enter cannot send the same images again.
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     if (text) drafts.set(draftKey, text);
     else drafts.delete(draftKey);
@@ -473,12 +480,25 @@ function Composer({
   const submit = () => {
     const sent = text.trim();
     // While a turn runs, Enter queues one message (it goes out when the turn ends; it replaces one not sent); Stop stays the button.
-    // While one waits, Enter does nothing, so messages go out in the order they were typed.
-    if (!sent || (queued && !queued.failed)) return;
+    // While one waits, or a send is under way, Enter does nothing, so messages go out in the order they were typed.
+    if (!canSendWith(text, pasted.images.length, sending || (!!queued && !queued.failed), pasted.uploading)) return;
+    // The images' lines make the text more than one line, so a `!cmd` with an image goes out as text (typedCommand).
+    const message = withImages(sent, pasted.paths);
+    const ids = pasted.images.map((i) => i.id);
     setText("");
-    if (running) return onQueue(sent);
-    // A message that was not sent comes back, unless the human already typed another.
-    void onSend(outgoing(sent)).then((ok) => ok || setText((current) => current || sent));
+    if (running) {
+      // The queued text names the images, so the input lets them go; Remove brings their lines back as text.
+      pasted.remove(...ids);
+      return onQueue(message);
+    }
+    setSending(true);
+    // A message that was not sent comes back, unless the human already typed another; its images stay until it is sent,
+    // and images pasted meanwhile stay for the next message.
+    void onSend(outgoing(message)).then((ok) => {
+      setSending(false);
+      if (ok) pasted.remove(...ids);
+      else setText((current) => current || sent);
+    });
   };
   /** Takes the queued message back into the input, before what is typed there. */
   const unqueue = () => {
@@ -512,12 +532,14 @@ function Composer({
         placeholder={running ? "Enter queues the message until the agent is done (Shift+Enter for a new line)" : "Message the agent (Enter sends, Shift+Enter for a new line)"}
         className="min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground"
         onChange={(event) => setText(event.target.value)}
+        onPaste={pasted.onPaste}
         onKeyDown={(event) => {
           if (inputKey(event.nativeEvent) !== "send") return;
           event.preventDefault();
           submit();
         }}
       />
+      <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} disabled={sending} />
       <div className="flex items-center gap-2">
         <p className="flex-1 truncate px-1.5 text-[13px] leading-snug text-muted-foreground">{model && `Model: ${model}`}</p>
         {running ? (
@@ -530,7 +552,7 @@ function Composer({
             <IconStop />
           </button>
         ) : (
-          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!text.trim()} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
+          <button type="button" aria-label="Send" title="Send (Enter)" disabled={!canSendWith(text, pasted.images.length, sending, pasted.uploading)} onClick={submit} className={cn(round, "bg-primary text-primary-foreground")}>
             <IconArrowUp />
           </button>
         )}

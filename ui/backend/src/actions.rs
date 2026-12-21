@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     api::ApiError,
+    attachments,
     config::Workspace,
     dispatch::RunError,
     git, launch,
@@ -567,6 +568,7 @@ async fn remove_item(state: &AppState, workspace: &Workspace, path: &Path, item:
 
     let folder = path.parent().ok_or_else(|| internal("workitem has no folder"))?;
     std::fs::remove_dir_all(folder).map_err(internal)?;
+    attachments::release(&workspace.dir, item.fields.get(attachments::FIELD).map_or("", String::as_str));
     Ok(worktree_left)
 }
 

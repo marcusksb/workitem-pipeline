@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "./api";
 import { Dialog, DialogForm, Field } from "./Dialog";
-import { ComposerCard, ComposerSelect, ComposerSend, ComposerText } from "./Composer";
-import { canSend } from "./composerState";
+import { Attachments, ComposerCard, ComposerSelect, ComposerSend, ComposerText } from "./Composer";
+import { canSendWith, useImagePaste, withImages } from "./imagePaste";
 import { boardLabel } from "./boardState";
 import { ErrorText, Muted } from "./parts";
 import { AGENT_KINDS, Agent, AgentKind, AgentSettings, Pipelines, SessionUi, Workspace } from "./types";
@@ -283,16 +283,18 @@ export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input
   const [picked, setBoard] = useState(onScreen);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const pasted = useImagePaste(workspace.name);
+  const sendable = canSendWith(input, pasted.images.length, busy, pasted.uploading);
   const boards = (pipelines?.[workspace.name] ?? []).map((b) => b.name);
   // A workspace switch (the palette works with the card open) leaves a pick of the old workspace's boards.
   const board = boards.includes(picked) ? picked : onScreen;
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canSend(input, busy)) return;
+    if (!sendable) return;
     setBusy(true);
     setError(undefined);
     try {
-      await api.create(workspace.name, input, board);
+      await api.create(workspace.name, withImages(input, pasted.paths), board);
       onCreated();
     } catch (e) {
       setError(message(e));
@@ -309,7 +311,9 @@ export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input
           placeholder={`${workspace.issue_tracker === "github" ? "GitHub issue" : "Jira key"}, Sentry URL or task description`}
           container={container}
           readOnly={busy}
+          onPaste={pasted.onPaste}
         />
+        <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} disabled={busy} />
         <div className="flex items-center gap-2">
           <p className="flex-1 px-1.5 text-[13px] leading-snug text-muted-foreground">
             Enter creates, Shift+Enter adds a line. A task that needs changes in the repos of several boards becomes one linked item per board.
@@ -323,7 +327,7 @@ export function NewWorkitemDialog({ workspace, pipelines, board: onScreen, input
               ))}
             </ComposerSelect>
           )}
-          <ComposerSend label="Create workitem" disabled={!canSend(input, busy)} />
+          <ComposerSend label="Create workitem" disabled={!sendable} />
         </div>
         {error && <ErrorText className="px-1.5 pb-1">{error}</ErrorText>}
       </form>
