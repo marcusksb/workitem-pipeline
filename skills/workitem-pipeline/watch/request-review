@@ -10,12 +10,12 @@ For each item it rereads the file and skips one that left the stage or board, ha
 `review_item:` already, has no `pr:` yet (tried again next run), or whose PR is merged or closed.
 Otherwise it looks for an item of the review board with the same PR; when there is none it writes
 one on that board's `entry`, in folder `pr-<n>` (`pr-<repo>-<n>` when `pr-<n>` holds another
-repo's PR), shaped like the review boards' own workitem-create writes it, with `review_of:
-<source dir>`. Then it sets `review_item: <dir>` on the source item, which is never cleared, so an
+repo's PR, with characters outside `[A-Za-z0-9_-]` in the repo name turned into `-`), shaped
+like the review boards' own workitem-create writes it, with `review_of: <source dir>`. Then it sets `review_item: <dir>` on the source item, which is never cleared, so an
 item that re-enters the stage, or whose review item a human removed, gets no second one. It calls
 no PR host: the number comes from the link (`workitem_pr.parse`).
 """
-import json, os, sys
+import json, os, re, sys, time
 from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
@@ -26,6 +26,12 @@ from workitem_pr import parse  # noqa: E402
 
 USAGE = "usage: request-review --board <review board>"
 DONE = ("merged", "closed")
+STALE = 60  # seconds after which an empty item folder counts as left by a run that stopped
+
+
+def folder_part(text):
+    """`text` with every character tmux cannot target in a session name (`wi-<dir>`) replaced by `-`."""
+    return re.sub(r"[^A-Za-z0-9_-]", "-", text)
 
 
 def same_pr(a, b):
@@ -85,21 +91,54 @@ class Requester:
                 return name
         return None
 
-    def create(self, source_dir, fields, link):
-        """Writes the review item and returns its folder, or None when both names are taken."""
-        for name in (f"pr-{link.number}", f"pr-{link.repo}-{link.number}"):
-            folder = os.path.join(self.root, name)
+    def claim(self, name, text):
+        """Writes `text` as item `name` unless that folder holds or is about to hold another item.
+
+        Returns "written", "taken" (a workitem.md is there) or "busy" (an empty folder younger than
+        STALE: a run that has not written yet). The file is linked into place, so it appears whole
+        and only one of two runs racing for the name can create it; nothing is overwritten."""
+        folder = os.path.join(self.root, name)
+        try:
+            os.mkdir(folder)
+        except FileExistsError:
+            if os.path.exists(self.item(name)):
+                return "taken"
             try:
-                os.mkdir(folder)  # the lock against another run picking the same name
-            except FileExistsError:
-                if os.path.exists(self.item(name)):
-                    continue  # another item; an empty folder is a run that stopped before writing
-            path = self.item(name)
-            tmp = f"{path}.{os.getpid()}.tmp"
+                if time.time() - os.stat(folder).st_mtime < STALE:
+                    return "busy"
+            except OSError:
+                return "busy"  # removed meanwhile
+        tmp = os.path.join(folder, f".workitem.md.{os.getpid()}.tmp")
+        try:
             with open(tmp, "w") as f:
-                f.write(review_text(source_dir, fields, link, self.board, self.entry, self.now))
-            os.replace(tmp, path)
-            return name
+                f.write(text)
+            try:
+                os.link(tmp, self.item(name))
+            except FileExistsError:
+                return "taken"
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        return "written"
+
+    def create(self, source_dir, fields, link):
+        """Writes the review item and returns its folder; None when it must wait for the next run."""
+        text = review_text(source_dir, fields, link, self.board, self.entry, self.now)
+        for name in (f"pr-{link.number}", f"pr-{folder_part(link.repo)}-{link.number}"):
+            outcome = self.claim(name, text)
+            if outcome == "busy":
+                print(f"{source_dir}: {name} is being written by another run, trying again next run", file=sys.stderr)
+                return None
+            try:
+                there = read_fields(self.item(name))
+            except OSError:
+                return None  # removed meanwhile: next run
+            if there.get("board") == self.board and same_pr(parse(there.get("pr")), link):
+                return name  # ours, or another run's for the same PR
+        print(f"cannot request a review for {source_dir}: pr-{link.number} and "
+              f"pr-{folder_part(link.repo)}-{link.number} hold other PRs", file=sys.stderr)
         return None
 
     def check(self, name):
@@ -122,8 +161,6 @@ class Requester:
         else:
             review = self.create(name, fields, link)
             if review is None:
-                print(f"cannot request a review for {name}: pr-{link.number} and pr-{link.repo}-{link.number} "
-                      "hold other PRs", file=sys.stderr)
                 return
             print(f"{name}: created review item {review} on {self.board}")
         set_fields(path, {"review_item": review})

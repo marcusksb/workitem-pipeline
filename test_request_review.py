@@ -96,11 +96,53 @@ class RequestReviewTest(unittest.TestCase):
         self.assertEqual(read_fields(self.path("pr-storyrails-42"))["board"], "storyrails-review")
         self.assertEqual(read_fields(self.path("pr-42"))["board"], "storyfront-review", "left alone")
 
-    def test_takes_over_an_empty_folder(self):
+    def test_takes_over_only_a_stale_empty_folder(self):
         self.source()
-        os.mkdir(os.path.join(self.root, "pr-42"))
+        folder = os.path.join(self.root, "pr-42")
+        os.mkdir(folder)
+        result = self.run_script("--board", "storyrails-review")
+        self.assertIn("pr-42 is being written by another run", result.stderr)
+        self.assertFalse(os.path.exists(self.path("pr-42")))
+        self.assertNotIn("review_item", read_fields(self.path("SHAPE-1-fix")))
+        os.utime(folder, (0, 0))
         self.run_script("--board", "storyrails-review")
         self.assertEqual(read_fields(self.path("pr-42"))["review_of"], "SHAPE-1-fix")
+        self.assertEqual(read_fields(self.path("SHAPE-1-fix"))["review_item"], "pr-42")
+
+    def test_two_runs_racing_for_one_name_both_get_a_review(self):
+        other = "https://github.com/storyblok/storyfront/pull/42"
+        self.board("storyfront", "analyze")
+        self.source()
+        self.source("FRONT-1-fix", board="storyfront", pr=other)
+        env = {**os.environ, "WORKITEM_DIR_ROOT": self.root, "WORKITEM_STAGE": "in_review"}
+        env.pop("WORKITEM_MOVE", None)
+        pairs = (("storyrails", "SHAPE-1-fix"), ("storyfront", "FRONT-1-fix"))
+        runs = [subprocess.Popen([sys.executable, SCRIPT, "--board", "storyrails-review"], stdin=subprocess.PIPE,
+                                 env={**env, "WORKITEM_BOARD": board}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True) for board, _ in pairs]
+        for run, (_, item) in zip(runs, pairs):
+            run.stdin.write(json.dumps([{"dir": item, "pr": ""}]))
+            run.stdin.close()
+        for run in runs:
+            run.wait()
+            run.stdout.close()
+            run.stderr.close()
+        a = read_fields(self.path("SHAPE-1-fix")).get("review_item")
+        b = read_fields(self.path("FRONT-1-fix")).get("review_item")
+        self.assertNotEqual(a, b)
+        for source, review, pr in (("SHAPE-1-fix", a, PR), ("FRONT-1-fix", b, other)):
+            if review:  # a run that met the other's fresh folder waits for its next run
+                self.assertEqual(read_fields(self.path(review))["pr"], pr, source)
+                self.assertEqual(read_fields(self.path(review))["review_of"], source)
+
+    def test_folder_name_has_only_characters_tmux_can_target(self):
+        pr = "https://github.com/storyblok/docs.example.com/pull/7"
+        self.source(pr=pr)
+        self.write("pr-7", board="storyrails-review", pr="https://github.com/storyblok/storyrails/pull/7")
+        result = self.run_script("--board", "storyrails-review")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(read_fields(self.path("SHAPE-1-fix"))["review_item"], "pr-docs-example-com-7")
+        self.assertEqual(read_fields(self.path("pr-docs-example-com-7"))["pr"], pr)
 
     def test_skips(self):
         cases = {"linked": {"review_item": "pr-7"}, "no-pr": {"pr": ""}, "merged": {"pr_state": "merged"},
