@@ -794,11 +794,14 @@ async fn a_manual_session_starts_in_any_stage_and_survives_the_dispatcher() {
 async fn a_session_started_with_a_message_hands_it_to_the_agent() {
     let w = world();
     write_item(&w.ws, "T-16-msg", "analyze", "");
-    let (status, body) = post(&w, "/api/workitems/app/T-16-msg/session", r#"{"message":"do the X thing"}"#).await;
+    // A pasted image is named by path in the message, and the item lists it so removing the item deletes it.
+    let message = format!("do the X thing\nImage: {}/attachments/0a-1b.png", w.ws.display());
+    let (status, body) = post(&w, "/api/workitems/app/T-16-msg/session", &serde_json::json!({ "message": message }).to_string()).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(field(&w.ws, "T-16-msg", "attachments"), "0a-1b.png");
     let logs = w.dir.path().join("logs");
     eventually("stub recorded the message in the session prompt", || {
-        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-16-msg") && t.contains("The human's first message:\ndo the X thing")))
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-16-msg") && t.contains(&format!("The human's first message:\n{message}"))))
     })
     .await;
 

@@ -318,7 +318,12 @@ pub async fn start_session(
     let repo = repo_of(&state, &workspace, &item)?;
     let place = Place { dir: &item.dir, workspace: &workspace.dir, repo: repo.as_deref(), board: &item.board };
     let prompt = launch::session_prompt(&state, &place);
-    launch_item_session(&state, &workspace, &path, &place, &prompt, message.as_deref(), Admit::Human).await
+    let launched = launch_item_session(&state, &workspace, &path, &place, &prompt, message.as_deref(), Admit::Human).await?;
+    // The images the first message names are listed in the item, as a chat message's are (decision 120).
+    if let Some(message) = &message {
+        let _ = attachments::record(&path, &workspace.dir, message);
+    }
+    Ok(launched)
 }
 
 /// Continues the conversation of the item's last recorded run (decision 100) in the item's

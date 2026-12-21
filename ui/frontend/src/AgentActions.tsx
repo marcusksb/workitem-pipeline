@@ -7,8 +7,9 @@ import { useRun } from "./useRun";
 import { IconHistory, IconMessage, IconPlay, IconStop, IconTerminalSquare, IconUnlock } from "./icons";
 import { ActionBar } from "./parts";
 import { Button } from "@/components/ui/button";
-import { ComposerSend, ComposerText } from "./Composer";
+import { Attachments, ComposerSend, ComposerText } from "./Composer";
 import { runRequest, typedCommand } from "./chatEvents";
+import { canSendWith, useImagePaste, withImages } from "./imagePaste";
 
 /** A turn runs while the item is `working` or waits on a permission request; moving the session then cuts it off. The terminal may be mid-work too. */
 const switchConfirm = (item: Item) =>
@@ -33,12 +34,21 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
   }, [item.workspace, item.dir, item.stage, item.session, reload]);
 
   const [text, setText] = useState("");
+  const pasted = useImagePaste(item.workspace);
+  const sendable = canSendWith(text, pasted.images.length, busy, pasted.uploading);
   const startSession = (e: FormEvent) => {
     e.preventDefault();
-    if (!text.trim() || busy) return;
-    // A `!cmd` line runs through the Bash tool, as in the chat composer (decision 116).
-    const command = typedCommand(text);
-    void run("Start session", () => api.startSession(item, command ? runRequest(command) : text).then(() => setText("")));
+    if (!sendable) return;
+    // A `!cmd` line runs through the Bash tool, as in the chat composer (decision 116); the images' lines make it more than one line, so with an image it goes out as text.
+    const message = withImages(text, pasted.paths);
+    const command = typedCommand(message);
+    const ids = pasted.images.map((i) => i.id);
+    void run("Start session", () =>
+      api.startSession(item, command ? runRequest(command) : message).then(() => {
+        setText("");
+        pasted.remove(...ids);
+      }),
+    );
   };
 
   const canStart = item.approved && item.develops && !item.session && !isBlocked(item);
@@ -90,9 +100,10 @@ export function AgentActions({ item, onDone }: { item: Item; onDone: () => void 
       {!item.session && (
         <form onSubmit={startSession} className="flex items-end gap-2 rounded-2xl border border-border bg-card p-2 shadow-sm">
           <div className="min-w-0 flex-1">
-            <ComposerText value={text} onChange={setText} placeholder="Message the agent to start a session…" readOnly={busy} />
+            <ComposerText value={text} onChange={setText} placeholder="Message the agent to start a session…" readOnly={busy} onPaste={pasted.onPaste} autoFocus />
+            <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} disabled={busy} />
           </div>
-          <ComposerSend label="Start agent session" disabled={busy || !text.trim()} />
+          <ComposerSend label="Start agent session" disabled={!sendable} />
         </form>
       )}
     </>

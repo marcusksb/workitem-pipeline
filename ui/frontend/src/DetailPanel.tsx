@@ -162,7 +162,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const blockedChildren = children.filter(isBlocked).length;
   const waitsOn = openDependencies(live, items, pipelines).length;
   /** A blocked parent without a session is most likely held up by its children (the features board's watcher blocks it for them). */
-  const tab = routeTab ?? (!live.session && isBlocked(live) && blockedChildren > 0 ? "children" : live.session || isBlocked(live) ? "agent" : "brief");
+  const tab = routeTab ?? (!live.session && isBlocked(live) && blockedChildren > 0 ? "children" : "agent");
   const kindIcon = KIND_ICONS[live.kind.trim().toLowerCase()];
   const path = itemTerminal(item.workspace, item.dir);
   const edit = () => {

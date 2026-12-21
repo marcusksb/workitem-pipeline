@@ -66,10 +66,12 @@ type TextProps = {
   readOnly?: boolean;
   /** Pasted images are handled by the caller (`useImagePaste`). */
   onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
+  /** Takes focus when it mounts. */
+  autoFocus?: boolean;
 };
 
 /** The borderless text area, growing with its content; Enter submits the form, Shift+Enter adds a line. */
-export function ComposerText({ value, onChange, placeholder, label = placeholder, container, readOnly, onPaste }: TextProps) {
+export function ComposerText({ value, onChange, placeholder, label = placeholder, container, readOnly, onPaste, autoFocus }: TextProps) {
   const text = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = text.current;
@@ -90,6 +92,7 @@ export function ComposerText({ value, onChange, placeholder, label = placeholder
       placeholder={placeholder}
       aria-label={label}
       readOnly={readOnly}
+      autoFocus={autoFocus}
       rows={1}
       className="w-full resize-none bg-transparent px-1.5 py-1 text-[16px] leading-normal text-foreground outline-none placeholder:text-muted-foreground"
     />
