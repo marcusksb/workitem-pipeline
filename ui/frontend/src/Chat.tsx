@@ -38,6 +38,8 @@ export function Chat({ target }: { target: ChatTarget }) {
   const stuck = useRef(true);
   const key = JSON.stringify(target);
   const running = isBusy(state);
+  const ends = useRef(state.ends);
+  ends.current = state.ends;
   const lastUser = state.turns.map((turn) => turn.kind).lastIndexOf("user");
 
   useEffect(() => {
@@ -96,8 +98,9 @@ export function Chat({ target }: { target: ChatTarget }) {
     async (text: string) => {
       setError(undefined);
       try {
+        const before = ends.current;
         await chatApi.message(target, text);
-        setState((state) => withSent(state, text));
+        setState((state) => withSent(state, text, before));
         return true;
       } catch (e) {
         setError(message(e));

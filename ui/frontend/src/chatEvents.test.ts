@@ -292,6 +292,22 @@ describe("flushes", () => {
     expect(isBusy(applyLine(early, JSON.stringify(result)))).toBe(false);
   });
 
+  it("is false after a send whose result beat the POST", () => {
+    const idle = fold(user("a"), result, live);
+    // `/cost` is answered before chatApi.message resolves; withSent gets the `ends` from before the POST.
+    const answered = applyLine(idle, JSON.stringify(result));
+    expect(isBusy(withSent(answered, "/cost", idle.ends))).toBe(false);
+    expect(isBusy(withSent(idle, "b", idle.ends))).toBe(true);
+  });
+
+  it("is false while a sent message waits behind a turn Claude Code started itself", () => {
+    const wakeup = { type: "user", isSynthetic: true, message: { role: "user", content: "wake up" } };
+    const sent = withSent(fold(user("a"), result, live), "b");
+    const after = applyLines(sent, [JSON.stringify(wakeup), JSON.stringify(result)]);
+    expect(after.sent).toEqual(["b"]);
+    expect(flushes(after, true)).toBe(false);
+  });
+
   it("is false while a turn runs or a sent message waits", () => {
     expect(flushes(fold(user("a"), live), true)).toBe(false);
     expect(flushes(withSent(fold(user("a"), result, live), "b"), true)).toBe(false);

@@ -31,13 +31,18 @@ export type ChatState = {
   live: boolean;
   /** The conversation the stream follows, from the `workload_live` frame. */
   conversation?: string;
+  /** The running turn was started by Claude Code itself (a wake-up, a background task's notification), not by a message of the human's. */
+  background: boolean;
+  /** Live `result`s that dropped the pending messages: a send whose POST saw one resolve had its message answered already. */
+  ends: number;
 };
 
-export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {}, sent: [], live: false };
+export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {}, sent: [], live: false, background: false, ends: 0 };
 
-/** A message the input sent, shown at once. */
-export function withSent(state: ChatState, text: string): ChatState {
-  return { ...state, sent: [...state.sent, text] };
+/** A message the input sent, shown at once. `ends` is the state's `ends` before the POST: if a turn ended since, it
+ *  answered the message (a local slash command answers within one poll), so it is not pending. */
+export function withSent(state: ChatState, text: string, ends = state.ends): ChatState {
+  return state.ends !== ends ? state : { ...state, sent: [...state.sent, text] };
 }
 
 /** The agent is busy: a turn runs, or a sent message waits for it. Not folded into `running`: a `result` replayed
@@ -78,6 +83,7 @@ function addUser(draft: ChatState, text: string) {
   if (at >= 0) draft.sent = draft.sent.filter((_, i) => i !== at);
   addTurn(draft, { kind: "user", text });
   draft.running = true;
+  draft.background = false;
 }
 
 function userMessage(draft: ChatState, message: Json) {
@@ -134,6 +140,7 @@ function foldLine(draft: ChatState, line: string) {
   // the command a `/loop` wake-up runs, a background task's notification. A wake-up or a
   // notification starts a turn, so it still counts as running.
   if (event.type === "user" && (event.isSynthetic || event.wakeup_source || event.origin)) {
+    if (!draft.running) draft.background = true;
     draft.running = true;
     return;
   }
@@ -142,15 +149,21 @@ function foldLine(draft: ChatState, line: string) {
     return;
   }
   // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
-  // Live, it also drops what Claude never echoed (a local slash command, an echo that beat the POST); a replayed one must not.
+  // Live, it also drops what Claude never echoed (a local slash command, an echo that beat the POST); a replayed one must not,
+  // nor one of a turn Claude Code started itself, which ran before Claude read the pending message.
   if (event.type === "result") {
+    if (draft.live && !draft.background) {
+      draft.ends += 1;
+      if (draft.sent.length > 0) draft.sent = [];
+    }
     draft.running = false;
-    if (draft.live && draft.sent.length > 0) draft.sent = [];
+    draft.background = false;
     return;
   }
   // A (re)started session begins with an empty input, so a message it had not read is gone.
   if (event.type === "session_start") {
     draft.running = false;
+    draft.background = false;
     if (draft.sent.length > 0) draft.sent = [];
     return;
   }
@@ -167,6 +180,8 @@ function foldLine(draft: ChatState, line: string) {
 /** The draft differs from `state` in something the chat shows. `tools` changes only with `turns`. */
 const differs = (draft: ChatState, state: ChatState) =>
   draft.running !== state.running ||
+  draft.background !== state.background ||
+  draft.ends !== state.ends ||
   draft.live !== state.live ||
   draft.conversation !== state.conversation ||
   draft.model !== state.model ||
