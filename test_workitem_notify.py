@@ -46,11 +46,16 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(self.notify("ok", "permission_prompt"), "ok")
         self.assertEqual(self.notify("blocked: why", "permission_prompt"), "blocked: why")
 
-    def turn_end(self, status):
+    def turn_end(self, status, flag="--turn-end", event="Stop", session="s-1"):
         self.file.write_text(f"---\ntitle: t\nagent_status: {status}\n---\n")
-        stdin = json.dumps({"hook_event_name": "Stop"})
-        subprocess.run(["python3", str(NOTIFY), "--turn-end"], input=stdin, text=True, env=self.env, check=True)
+        stdin = json.dumps({"hook_event_name": event, "session_id": session})
+        subprocess.run(["python3", str(NOTIFY), flag], input=stdin, text=True, env=self.env, check=True)
         return next(l for l in self.file.read_text().splitlines() if l.startswith("agent_status:")).removeprefix("agent_status: ")
+
+    def test_the_start_of_a_chat_turn_makes_an_item_waiting_for_input_work_again(self):
+        self.assertEqual(self.turn_end("blocked: waiting for input", "--turn-start", "UserPromptSubmit"), "working")
+        for status in ("working", "waiting: CI on PR #1", "ok", "blocked: why"):
+            self.assertEqual(self.turn_end(status, "--turn-start", "UserPromptSubmit"), status)
 
     def test_the_end_of_a_chat_turn_blocks_a_working_item_without_a_tmux_hint(self):
         self.assertEqual(self.turn_end("working"), "blocked: waiting for input")
@@ -58,6 +63,25 @@ class NotifyTest(unittest.TestCase):
     def test_the_end_of_a_chat_turn_leaves_waiting_ok_and_blocked_alone(self):
         for status in ("waiting: CI on PR #1", "ok", "blocked: why"):
             self.assertEqual(self.turn_end(status), status)
+
+    def test_the_end_of_the_first_chat_turn_sends_the_waiting_first_message(self):
+        chat = self.file.parent / ".chat"
+        chat.mkdir()
+        (chat / "s-1.in.jsonl").write_text("prompt\n")
+        (chat / "s-1.next.jsonl").write_text("message\n")
+        self.assertEqual(self.turn_end("working"), "working", "the next turn follows at once")
+        self.assertEqual((chat / "s-1.in.jsonl").read_text(), "prompt\nmessage\n")
+        self.assertFalse((chat / "s-1.next.jsonl").exists())
+        self.assertEqual(self.turn_end("working"), "blocked: waiting for input", "it is sent once")
+        self.assertEqual((chat / "s-1.in.jsonl").read_text(), "prompt\nmessage\n")
+
+    def test_another_conversations_first_message_is_not_sent(self):
+        chat = self.file.parent / ".chat"
+        chat.mkdir()
+        (chat / "s-2.next.jsonl").write_text("message\n")
+        self.assertEqual(self.turn_end("working"), "blocked: waiting for input")
+        self.assertEqual(self.turn_end("working", session="../s-2"), "blocked: waiting for input")
+        self.assertTrue((chat / "s-2.next.jsonl").exists())
 
     def test_a_concurrent_write_is_kept(self):
         self.file.write_text("---\ntitle: t\nagent_status: working\n---\n")

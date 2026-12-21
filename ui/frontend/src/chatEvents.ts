@@ -27,18 +27,30 @@ export type ChatState = {
   sent: string[];
   /** The model of the session: from its `system` init line, then from each reply (it follows a `/model` switch). */
   model?: string;
+  /** The stream has replayed the output file up to its end (the `workload_live` frame): what follows is happening now. */
+  live: boolean;
+  /** The conversation the stream follows, from the `workload_live` frame. */
+  conversation?: string;
+  /** The running turn was started by Claude Code itself (a wake-up, a background task's notification), not by a message of the human's. */
+  background: boolean;
+  /** Live `result`s that dropped the pending messages: a send whose POST saw one resolve had its message answered already. */
+  ends: number;
 };
 
-export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {}, sent: [] };
+export const emptyChat: ChatState = { turns: [], running: false, requests: [], tools: {}, sent: [], live: false, background: false, ends: 0 };
 
-/** A message the input sent, shown at once. */
-export function withSent(state: ChatState, text: string): ChatState {
-  return { ...state, sent: [...state.sent, text] };
+/** A message the input sent, shown at once. `ends` is the state's `ends` before the POST: if a turn ended since, it
+ *  answered the message (a local slash command answers within one poll), so it is not pending. */
+export function withSent(state: ChatState, text: string, ends = state.ends): ChatState {
+  return state.ends !== ends ? state : { ...state, sent: [...state.sent, text] };
 }
 
 /** The agent is busy: a turn runs, or a sent message waits for it. Not folded into `running`: a `result` replayed
- *  after a reconnect would clear that while the message still waits. */
+ *  after a reconnect would clear that while the message still waits. A live `result` does clear `sent`. */
 export const isBusy = (state: ChatState) => state.running || state.sent.length > 0;
+
+/** A message the human queued while a turn ran can be sent: the stream is live, the agent is idle, and one waits. A replay passes through idle at every old `result`, hence `live`. */
+export const flushes = (state: ChatState, queued: boolean) => queued && state.live && !isBusy(state);
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -71,6 +83,7 @@ function addUser(draft: ChatState, text: string) {
   if (at >= 0) draft.sent = draft.sent.filter((_, i) => i !== at);
   addTurn(draft, { kind: "user", text });
   draft.running = true;
+  draft.background = false;
 }
 
 function userMessage(draft: ChatState, message: Json) {
@@ -115,6 +128,11 @@ function foldLine(draft: ChatState, line: string) {
     draft.requests = requests as unknown as PermissionRequest[];
     return;
   }
+  if (event.type === "workload_live") {
+    draft.live = true;
+    if (typeof event.conversation === "string") draft.conversation = event.conversation;
+    return;
+  }
   if (event.type === "workload_switch") return addTurn(draft, { kind: "switch", to: event.to === "chat" ? "chat" : "terminal" });
   // What a subagent says stays inside its tool call.
   if (event.parent_tool_use_id) return;
@@ -122,6 +140,8 @@ function foldLine(draft: ChatState, line: string) {
   // the command a `/loop` wake-up runs, a background task's notification. A wake-up or a
   // notification starts a turn, so it still counts as running.
   if (event.type === "user" && (event.isSynthetic || event.wakeup_source || event.origin)) {
+    // Only a wake-up or a notification starts a turn of Claude Code's own: a skill's instructions follow the human's command.
+    if (!draft.running && (event.wakeup_source || event.origin)) draft.background = true;
     draft.running = true;
     return;
   }
@@ -130,14 +150,24 @@ function foldLine(draft: ChatState, line: string) {
     return;
   }
   // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
+  // Live, it also drops what Claude never echoed (a local slash command, an echo that beat the POST); a replayed one must not,
+  // nor one of a turn Claude Code started itself, which ran before Claude read the pending message.
   if (event.type === "result") {
+    if (draft.live && !draft.background) {
+      draft.ends += 1;
+      if (draft.sent.length > 0) draft.sent = [];
+    }
     draft.running = false;
+    draft.background = false;
     return;
   }
-  // A (re)started session begins with an empty input, so a message it had not read is gone.
+  // A (re)started session begins with an empty input, so a message it had not read is gone; the first message
+  // of a start (decision 122) waits for the launch prompt's turn, so it shows as sent until Claude echoes it.
   if (event.type === "session_start") {
     draft.running = false;
-    if (draft.sent.length > 0) draft.sent = [];
+    draft.background = false;
+    const queued = typeof event.queued === "string" ? [event.queued] : [];
+    if (draft.sent.length > 0 || queued.length > 0) draft.sent = queued;
     return;
   }
   if (!isObject(event.message)) return;
@@ -153,6 +183,10 @@ function foldLine(draft: ChatState, line: string) {
 /** The draft differs from `state` in something the chat shows. `tools` changes only with `turns`. */
 const differs = (draft: ChatState, state: ChatState) =>
   draft.running !== state.running ||
+  draft.background !== state.background ||
+  draft.ends !== state.ends ||
+  draft.live !== state.live ||
+  draft.conversation !== state.conversation ||
   draft.model !== state.model ||
   draft.sent !== state.sent ||
   draft.requests !== state.requests ||

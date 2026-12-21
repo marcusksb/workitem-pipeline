@@ -791,6 +791,74 @@ async fn a_manual_session_starts_in_any_stage_and_survives_the_dispatcher() {
 }
 
 #[tokio::test]
+async fn a_session_started_with_a_message_hands_it_to_the_agent() {
+    let w = world();
+    write_item(&w.ws, "T-16-msg", "analyze", "");
+    // A pasted image is named by path in the message, and the item lists it so removing the item deletes it.
+    let message = format!("do the X thing\nImage: {}/attachments/0a-1b.png", w.ws.display());
+    let (status, body) = post(&w, "/api/workitems/app/T-16-msg/session", &serde_json::json!({ "message": message }).to_string()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(field(&w.ws, "T-16-msg", "attachments"), "0a-1b.png");
+    let logs = w.dir.path().join("logs");
+    eventually("stub recorded the message in the session prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-16-msg") && t.contains(&format!("The human's first message:\n{message}"))))
+    })
+    .await;
+
+    // A blank message or an empty body starts a plain session.
+    write_item(&w.ws, "T-17-blank", "analyze", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-17-blank/session", r#"{"message":"  "}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("stub recorded a prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-17-blank")))
+    })
+    .await;
+    let blank = fs::read_dir(&logs).unwrap().filter_map(Result::ok).filter_map(|e| fs::read_to_string(e.path()).ok()).find(|t| t.contains("T-17-blank")).unwrap();
+    assert!(!blank.contains("first message"), "{blank}");
+    write_item(&w.ws, "T-18-empty", "analyze", "");
+    let (status, body) = post(&w, "/api/workitems/app/T-18-empty/session", "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    eventually("stub recorded a prompt", || {
+        fs::read_dir(&logs).unwrap().filter_map(Result::ok).any(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains("T-18-empty")))
+    })
+    .await;
+    let empty = fs::read_dir(&logs).unwrap().filter_map(Result::ok).filter_map(|e| fs::read_to_string(e.path()).ok()).find(|t| t.contains("T-18-empty")).unwrap();
+    assert!(!empty.contains("first message"), "{empty}");
+}
+
+#[tokio::test]
+async fn a_chat_session_started_with_a_message_takes_it_as_the_second_turn() {
+    let w = world();
+    let dir = "T-52-first";
+    write_item(&w.ws, dir, "ready_for_development", "");
+    chat_workspace(&w).await;
+    let (status, body) = post(&w, &format!("/api/workitems/app/{dir}/session"), r#"{"message":"do the X thing"}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let folder = w.ws.join(dir).join(".chat");
+    let out = || chat_out(&folder);
+    eventually("the launch prompt's turn came back", || lines(&out()).len() == 1).await;
+    // The stub runs no hooks: the message waits for the turn-end hook, which Claude runs.
+    let name = out().file_name().unwrap().to_string_lossy().into_owned();
+    let id = name.strip_suffix(".out.jsonl").unwrap();
+    assert!(fs::read_to_string(folder.join(format!("{id}.next.jsonl"))).unwrap().contains("do the X thing"));
+    assert_eq!(lines(&out()).len(), 1, "not queued during the first turn");
+    let mut hook = std::process::Command::new(skills().join("workitem-pipeline/bin/workitem-notify"))
+        .arg("--turn-end")
+        .env("WORKITEM", dir)
+        .env("WORKITEM_FILE", w.ws.join(dir).join("workitem.md"))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut hook.stdin.take().unwrap(), format!(r#"{{"hook_event_name":"Stop","session_id":"{id}"}}"#).as_bytes()).unwrap();
+    assert!(hook.wait().unwrap().success());
+    eventually("both turns came back", || lines(&out()).len() == 2).await;
+    let all = lines(&out());
+    assert!(all[0]["message"]["content"].as_str().unwrap().contains("You are working on workitem T-52-first"), "{}", all[0]);
+    assert!(!all[0]["message"]["content"].as_str().unwrap().contains("do the X thing"), "the launch prompt stays the first turn");
+    assert_eq!(all[1]["message"]["content"], "do the X thing");
+}
+
+#[tokio::test]
 async fn discuss_brief_opens_a_session_on_the_brief() {
     let w = world();
     write_item(&w.ws, "T-14-talk", "ready_for_development", "");
@@ -2568,6 +2636,7 @@ async fn a_plan_runs_in_the_workspace_ends_with_its_session_resumes_and_is_delet
     assert!(text.contains("status: working\n"));
     assert!(text.contains(&format!("## Prompt\n\n{input}\n")));
     assert!(text.contains("agent: claude\n"), "{text}");
+    assert!(!text.contains("attachments:"), "no field without images: {text}");
     let uuid = text.lines().find_map(|l| l.strip_prefix("agent_session: ")).unwrap().to_string();
     assert_eq!(uuid.len(), 36, "Claude takes the id from the launcher");
 
@@ -2712,7 +2781,7 @@ async fn a_prompt_over_the_tmux_command_limit_reaches_the_agent_unchanged() {
     let project = w.state.store.workspace("app").unwrap();
     // tmux refuses commands over about 16 KB; the prompt must not be part of one.
     let prompt = format!("{}\n'quotes' \"and\" $(no expansion) `here`\n\n", "x".repeat(20_000));
-    workitem_ui::launch::spawn(&w.state, "wi-big", &project, workitem_ui::launch::Scope::Workspace, &prompt, None).await.unwrap();
+    workitem_ui::launch::spawn(&w.state, "wi-big", &project, workitem_ui::launch::Scope::Workspace, &prompt, None, None).await.unwrap();
     eventually("the agent ran", || !args_log(&w).is_empty()).await;
     let log = args_log(&w);
     let (args, _settings) = log.split_once("\nsettings=").unwrap();
@@ -3104,11 +3173,15 @@ async fn a_chat_item_session_runs_headless_takes_messages_and_ends_with_its_agen
     assert!(connect_async(request("http://evil.example")).await.is_err());
     let (mut socket, _) = connect_async(request(&origin)).await.unwrap();
     let mut seen: Vec<String> = vec![];
-    collect(&mut socket, 4, &mut seen).await.expect("history");
+    collect(&mut socket, 5, &mut seen).await.expect("history and the marker that ends it");
     assert!(seen[2].contains("second"), "{seen:?}");
+    let marker: serde_json::Value = serde_json::from_str(&seen[4]).unwrap();
+    assert_eq!(marker["type"], "workload_live", "the history ends with the live marker: {seen:?}");
+    assert!(marker["conversation"].as_str().is_some_and(|id| !id.is_empty()), "the marker names the conversation: {seen:?}");
     post(&w, &format!("/api/workitems/app/{dir}/chat/message"), r#"{"text":"live"}"#).await;
-    collect(&mut socket, 5, &mut seen).await.expect("a line appended later");
-    assert!(seen[4].contains("live"), "{seen:?}");
+    collect(&mut socket, 6, &mut seen).await.expect("a line appended later");
+    assert!(seen[5].contains("live"), "{seen:?}");
+    assert_eq!(seen.iter().filter(|f| f.contains("workload_live")).count(), 1, "the marker comes once: {seen:?}");
 
     // A pending permission request is a `permission` frame on the stream, and its answer clears it.
     let call = ask_permission(&w, &format!("/api/mcp/app/{dir}?chat=true"), serde_json::json!({ "tool_name": "Bash", "input": { "command": "ls" } }));
@@ -3560,4 +3633,54 @@ async fn a_session_moves_between_chat_and_terminal_as_one_run() {
     eventually("the pane is dead", || pane_dead(&w, &session)).await;
     let items = state(&w, "items").await;
     assert!(!items.contains(r#""switch_to":""#), "{items}");
+}
+
+async fn upload(w: &World, workspace: &str, content_type: &str, body: Vec<u8>, cookie: bool) -> (StatusCode, String) {
+    let mut request = Request::post(format!("/api/workspaces/{workspace}/attachments"))
+        .header(header::HOST, format!("127.0.0.1:{}", w.state.port))
+        .header(header::CONTENT_TYPE, content_type);
+    if cookie {
+        request = request.header(header::COOKIE, format!("wi_session={}", w.token));
+    }
+    let response = router(w.state.clone()).oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
+    let status = response.status();
+    (status, String::from_utf8_lossy(&response.into_body().collect().await.unwrap().to_bytes()).into_owned())
+}
+
+#[tokio::test]
+async fn a_pasted_image_is_saved_in_the_workspace_and_its_path_returned() {
+    let w = world();
+    let png = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+    let (status, body) = upload(&w, "app", "image/png", png.clone(), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = PathBuf::from(serde_json::from_str::<serde_json::Value>(&body).unwrap()["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), w.ws.join("attachments"));
+    assert_eq!(path.extension().unwrap(), "png");
+    assert_eq!(fs::read(&path).unwrap(), png);
+
+    assert_eq!(upload(&w, "app", "text/plain", b"hi".to_vec(), true).await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(upload(&w, "app", "image/png", vec![], true).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(upload(&w, "nope", "image/png", png.clone(), true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(upload(&w, "app", "image/png", png, false).await.0, StatusCode::UNAUTHORIZED);
+    // Above axum's 2 MB default, so this passes only with the route's raised limit.
+    assert_eq!(upload(&w, "app", "image/png", vec![0u8; 3 * 1024 * 1024], true).await.0, StatusCode::OK);
+    let big = vec![0u8; 20 * 1024 * 1024 + 1];
+    assert_eq!(upload(&w, "app", "image/png", big, true).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn removing_an_item_deletes_the_images_no_other_item_lists() {
+    let w = world();
+    let images = w.ws.join("attachments");
+    fs::create_dir_all(&images).unwrap();
+    for name in ["a1.png", "b2.png"] {
+        fs::write(images.join(name), "x").unwrap();
+    }
+    write_item(&w.ws, "T-13-own", "analyze", "attachments: a1.png, b2.png\n");
+    write_item(&w.ws, "T-14-split", "analyze", "attachments: b2.png\n");
+
+    let (status, _) = post(&w, "/api/workitems/app/T-13-own/remove", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!images.join("a1.png").exists(), "its own image is deleted");
+    assert!(images.join("b2.png").exists(), "an image another item lists stays");
 }

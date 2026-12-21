@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_ATTACHMENT_BYTES, addFiles, attachmentError, canSend, composerHeight, composerWorkspace, formatSize } from "./composerState";
+import { MAX_ATTACHMENT_BYTES, addFiles, attachmentError, composerHeight, composerWorkspace, formatSize } from "./composerState";
 
 describe("composerHeight", () => {
   it("grows with the content", () => {
@@ -12,14 +12,6 @@ describe("composerHeight", () => {
   it("never goes below its minimum", () => {
     expect(composerHeight(10, 1000, 48)).toEqual({ height: 48, scrolls: false });
     expect(composerHeight(100, 50, 48)).toEqual({ height: 48, scrolls: true });
-  });
-});
-
-describe("canSend", () => {
-  it("needs text and no request in flight", () => {
-    expect(canSend("Split auth", false)).toBe(true);
-    expect(canSend("  \n ", false)).toBe(false);
-    expect(canSend("Split auth", true)).toBe(false);
   });
 });
 
@@ -46,9 +38,6 @@ describe("attachmentError", () => {
     expect(attachmentError([])).toBeUndefined();
     expect(attachmentError([file("a", MAX_ATTACHMENT_BYTES)])).toBeUndefined();
     expect(attachmentError([file("a", MAX_ATTACHMENT_BYTES), file("b", 1)])).toMatch(/limit is 24 MB/);
-  });
-  it("keeps the send button off while they are too large", () => {
-    expect(canSend("Plan", false, [file("a", MAX_ATTACHMENT_BYTES + 1)])).toBe(false);
   });
 });
 

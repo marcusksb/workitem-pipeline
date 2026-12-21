@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod api;
 pub mod artifacts;
+pub mod attachments;
 pub mod auth;
 pub mod bkt;
 pub mod chat;
@@ -152,8 +153,12 @@ pub fn router(state: Shared) -> Router {
         .route("/api/sessions/{workspace}/{name}", delete(api::kill_agent_session))
         .route("/api/plans/{workspace}/{id}", get(plans::plan).delete(plans::delete))
         .route("/api/plans/{workspace}/{id}/resume", post(plans::resume))
-        // Attachments come with the request (decision 119); axum allows 2 MB by default.
+        // Attachments come with the request (decision 123); axum allows 2 MB by default.
         .route("/api/workspaces/{workspace}/plans", post(plans::create).layer(DefaultBodyLimit::max(plans::BODY_LIMIT)))
+        .route(
+            "/api/workspaces/{workspace}/attachments",
+            post(attachments::upload).layer(DefaultBodyLimit::max(attachments::MAX_BYTES)),
+        )
         .route("/ws/terminal/{workspace}/{dir}", get(terminal::attach_item))
         .route("/ws/session/{workspace}/{name}", get(terminal::attach_agent))
         .route("/ws/chat/{workspace}/{dir}", get(chat::item_stream))

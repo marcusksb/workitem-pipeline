@@ -3,7 +3,7 @@
 //! `<workspace>/plans/<id>.md` is the source of truth (topic, summary, status, the agent's kind and
 //! session id, optional plan); tmux only tells whether it is live. The agent updates the record
 //! through `workitem-plan-note` and the hooks (Claude) or its glue. Files sent with the request are
-//! kept in `<workspace>/plans/<id>/attachments/` (decision 119).
+//! kept in `<workspace>/plans/<id>/attachments/` (decision 123).
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     api::ApiError,
+    attachments,
     config::{Agent, AgentKind, Workspace},
     launch::{self, Conversation},
     tmux,
@@ -225,7 +226,8 @@ pub fn uuid() -> String {
 }
 
 fn topic(input: &str) -> String {
-    let line = input.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    // A pasted image is an `Image: <path>` line (decision 120), not a topic.
+    let line = input.lines().map(str::trim).find(|line| !line.is_empty() && !line.starts_with("Image: ")).unwrap_or("Pasted image");
     match line.char_indices().nth(TOPIC_MAX - 1) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.to_string(),
@@ -368,7 +370,7 @@ pub async fn create(State(state): State<Shared>, UrlPath(workspace): UrlPath<Str
         let _ = fs::remove_dir_all(&own);
     };
     fs::create_dir_all(&folder).map_err(internal)?;
-    let attachments = if files.is_empty() {
+    let saved = if files.is_empty() {
         vec![]
     } else {
         let dir = own.join("attachments");
@@ -381,13 +383,17 @@ pub async fn create(State(state): State<Shared>, UrlPath(workspace): UrlPath<Str
         }
     };
     let text = format!(
-        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n---\n\n## Prompt\n\n{input}\n{files}",
+        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n{images}---\n\n## Prompt\n\n{input}\n{files}",
         topic = topic(input),
+        images = match attachments::named(&workspace.dir, input).join(", ") {
+            names if names.is_empty() => String::new(),
+            names => format!("{}: {names}\n", attachments::FIELD),
+        },
         kind = agent.kind.name(),
         created = now(),
-        files = attached(&attachments),
+        files = attached(&saved),
     );
-    let prompt = prompt(&state, &workspace, &session, input, &attachments);
+    let prompt = prompt(&state, &workspace, &session, input, &saved);
     if let Err(e) = fs::write(&path, text) {
         undo();
         return Err(internal(e));
@@ -443,12 +449,14 @@ pub async fn delete(State(state): State<Shared>, UrlPath((workspace, id)): UrlPa
     if tmux::named(&sessions, &workspace, &session).is_some() {
         tmux::kill(state.tmux_socket.as_deref(), &session).await;
     }
+    let images = fs::read_to_string(&path).ok().and_then(|text| frontmatter(&text).remove(attachments::FIELD)).unwrap_or_default();
     fs::remove_file(&path).map_err(internal)?;
     let own = files_folder(&workspace.dir, &id);
     if own.exists() {
         fs::remove_dir_all(&own).map_err(internal)?;
     }
     let _ = fs::remove_dir_all(crate::chat::plan_dir(&workspace.dir, &id));
+    attachments::release(&workspace.dir, &images);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -476,6 +484,8 @@ mod tests {
     fn topic_is_the_first_line_capped() {
         assert_eq!(topic("\n  How to split auth?\nmore"), "How to split auth?");
         assert_eq!(topic(&"ä".repeat(200)).chars().count(), TOPIC_MAX);
+        assert_eq!(topic("Image: /w/attachments/a.png\nWhy this?"), "Why this?");
+        assert_eq!(topic("Image: /w/attachments/a.png"), "Pasted image");
     }
 
     #[test]

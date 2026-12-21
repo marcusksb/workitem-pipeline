@@ -1,10 +1,11 @@
 import { ClipboardEvent, DragEvent, FormEvent, useRef, useState } from "react";
 import { api } from "./api";
 import { cn } from "@/lib/utils";
-import { ComposerCard, ComposerSelect, ComposerSend, ComposerText } from "./Composer";
+import { Attachments, ComposerCard, ComposerSelect, ComposerSend, ComposerText } from "./Composer";
 import { IconPaperclip, IconX } from "./icons";
 import { ErrorText } from "./parts";
-import { PlanDraft, addFiles, attachmentError, canSend, composerWorkspace, emptyDraft, formatSize } from "./composerState";
+import { PlanDraft, addFiles, attachmentError, composerWorkspace, emptyDraft, formatSize } from "./composerState";
+import { canSendWith, imageFiles, pastesText, useImagePaste, withImages } from "./imagePaste";
 
 type Props = {
   /** Workspaces in view; a picker shows when there is more than one. */
@@ -18,8 +19,8 @@ type Props = {
   onStarted: (workspace: string, id: string) => void;
 };
 
-/** Starts a planning session (decisions 36, 105, 119): a card floating centered over the main area with
- * one text area that grows with its content, and files to send with it (paperclip, paste or drop).
+/** Starts a planning session (decisions 36, 105, 120, 123): a card floating centered over the main area with
+ * one text area that grows with its content, pasted images named in the text (120) and files to send with it (paperclip, paste or drop; 123).
  * Open while mounted; Escape or a click outside closes it, except while a start is in flight, and
  * the draft lives in App until a session starts. */
 export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, onStarted }: Props) {
@@ -36,13 +37,19 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
   const setFiles = (files: File[]) => workspace && onDraft(workspace, { ...draft, files });
   const attach = (added: File[]) => !busy && added.length > 0 && setFiles(addFiles(files, added));
   const tooLarge = attachmentError(files);
+  const pasted = useImagePaste(workspace);
+  const sendable = canSendWith(input, pasted.images.length, busy, pasted.uploading) && !tooLarge;
 
-  const onPaste = (e: ClipboardEvent) => {
-    const pasted = Array.from(e.clipboardData.files);
-    if (pasted.length === 0) return;
-    // A pasted screenshot is a file; pasted text stays text.
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    // Pasted text stays text, even when the clipboard also holds a rendering of it as an image (120).
+    if (pastesText(e.clipboardData.types)) return;
+    const all = Array.from(e.clipboardData.files);
+    if (all.length === 0) return;
+    // Images the backend saves go the way of every input's pasted images (120); any other file is
+    // attached to the request (123).
+    if (imageFiles(e.clipboardData.files).length === all.length) return pasted.onPaste(e);
     e.preventDefault();
-    attach(pasted);
+    attach(all);
   };
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -53,11 +60,11 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canSend(input, busy, files) || !workspace) return;
+    if (!sendable || !workspace) return;
     setBusy(true);
     setError(undefined);
     try {
-      const { id } = await api.createPlan(workspace, input, files);
+      const { id } = await api.createPlan(workspace, withImages(input, pasted.paths), files);
       onStarted(workspace, id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -78,7 +85,8 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
         onDrop={onDrop}
         className={cn("flex flex-col gap-1 rounded-2xl p-3", dragging && "bg-primary/5 ring-2 ring-primary/40 ring-inset")}
       >
-        <ComposerText value={input} onChange={setInput} onPaste={onPaste} placeholder="What do you want to plan?" container={container} readOnly={busy} />
+        <ComposerText value={input} onChange={setInput} placeholder="What do you want to plan?" container={container} readOnly={busy} onPaste={onPaste} />
+        <Attachments images={pasted.images} error={pasted.error} onRemove={pasted.remove} disabled={busy} />
         {files.length > 0 && (
           <ul aria-label="Attached files" className="flex flex-wrap gap-1.5 px-1 pb-1">
             {files.map((file, index) => (
@@ -134,7 +142,7 @@ export function PlanComposer({ workspaces, container, drafts, onDraft, onClose, 
               ))}
             </ComposerSelect>
           )}
-          <ComposerSend label="Start planning session" disabled={!canSend(input, busy, files)} />
+          <ComposerSend label="Start planning session" disabled={!sendable} />
         </div>
         {(tooLarge ?? error) && <ErrorText className="px-1.5 pb-1">{tooLarge ?? error}</ErrorText>}
       </form>
