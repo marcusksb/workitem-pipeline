@@ -2568,6 +2568,7 @@ async fn a_plan_runs_in_the_workspace_ends_with_its_session_resumes_and_is_delet
     assert!(text.contains("status: working\n"));
     assert!(text.contains(&format!("## Prompt\n\n{input}\n")));
     assert!(text.contains("agent: claude\n"), "{text}");
+    assert!(!text.contains("attachments:"), "no field without images: {text}");
     let uuid = text.lines().find_map(|l| l.strip_prefix("agent_session: ")).unwrap().to_string();
     assert_eq!(uuid.len(), 36, "Claude takes the id from the launcher");
 

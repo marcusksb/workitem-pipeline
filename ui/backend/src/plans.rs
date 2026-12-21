@@ -269,10 +269,12 @@ pub async fn create(
     let folder = folder(&workspace.dir);
     let path = folder.join(format!("{id}.md"));
     let text = format!(
-        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n{field}: {images}\n---\n\n## Prompt\n\n{input}\n",
+        "---\ntopic: {topic}\nsummary: \nstatus: working\nagent: {kind}\nagent_session: {agent_session}\ncreated: {created}\n{images}---\n\n## Prompt\n\n{input}\n",
         topic = topic(input),
-        field = attachments::FIELD,
-        images = attachments::named(&workspace.dir, input).join(", "),
+        images = match attachments::named(&workspace.dir, input).join(", ") {
+            names if names.is_empty() => String::new(),
+            names => format!("{}: {names}\n", attachments::FIELD),
+        },
         kind = agent.kind.name(),
         created = now(),
     );

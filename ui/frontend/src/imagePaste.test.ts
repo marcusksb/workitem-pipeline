@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canSendWith, imageFiles, rejected, withImages } from "./imagePaste";
+import { canSendWith, imageFiles, pastesText, rejected, withImages } from "./imagePaste";
 
 describe("withImages", () => {
   it("leaves the text alone without images", () => {
@@ -46,5 +46,15 @@ describe("rejected", () => {
   it("accepts saved images and pastes without images", () => {
     expect(rejected(list(new File([""], "a.png", { type: "image/png" }), new File([""], "b.txt", { type: "text/plain" })))).toBeUndefined();
     expect(rejected(null)).toBeUndefined();
+  });
+});
+
+describe("pastesText", () => {
+  it("is true when the clipboard has text next to an image", () => {
+    expect(pastesText(["text/plain", "text/html", "Files"])).toBe(true);
+  });
+  it("is false for an image alone", () => {
+    expect(pastesText(["Files"])).toBe(false);
+    expect(pastesText(undefined)).toBe(false);
   });
 });

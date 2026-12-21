@@ -25,6 +25,10 @@ const maxBytes = 20 * 1024 * 1024;
 /** The image files of a paste that can be attached. */
 export const imageFiles = (files: FileList | null | undefined): File[] => Array.from(files ?? []).filter((f) => accepted.includes(f.type));
 
+/** Whether a paste carries text. Spreadsheets and office apps put a rendering of the copied text on the
+ * clipboard as an image too; such a paste only pastes the text. */
+export const pastesText = (types: readonly string[] | undefined) => types?.includes("text/plain") ?? false;
+
 /** Why a pasted image cannot be attached, if it cannot. */
 export const rejected = (files: FileList | null | undefined): string | undefined => {
   const images = Array.from(files ?? []).filter((f) => f.type.startsWith("image/"));
@@ -59,7 +63,7 @@ export function useImagePaste(workspace: string | undefined) {
   }, [workspace, clear]);
 
   const onPaste = (event: ClipboardEvent) => {
-    if (!workspace) return;
+    if (!workspace || pastesText(event.clipboardData?.types)) return;
     const why = rejected(event.clipboardData?.files);
     if (why) return setError(why);
     const files = imageFiles(event.clipboardData?.files);
