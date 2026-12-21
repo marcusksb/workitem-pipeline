@@ -147,7 +147,7 @@ function foldLine(draft: ChatState, line: string) {
     return;
   }
   // A (re)started session begins with an empty input, so a message it had not read is gone; the first message
-  // of a start (decision 120) waits for the launch prompt's turn, so it shows as sent until Claude echoes it.
+  // of a start (decision 121) waits for the launch prompt's turn, so it shows as sent until Claude echoes it.
   if (event.type === "session_start") {
     draft.running = false;
     const queued = typeof event.queued === "string" ? [event.queued] : [];

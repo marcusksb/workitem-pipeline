@@ -5,10 +5,12 @@ type Launched = { session: string };
 export class Unauthorized extends Error {}
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  // A file goes as it is, under its own type; anything else as JSON.
+  const raw = body instanceof Blob;
   const response = await fetch(url, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? undefined : { "Content-Type": raw ? body.type : "application/json" },
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
   if (response.status === 401 && url !== "/api/login") {
     throw new Unauthorized();
@@ -72,6 +74,7 @@ export const api = {
     request<Launched>("POST", `/api/workspaces/${segment(workspace)}/create`, { input, board }),
   fixBoard: (workspace: string, board: string) => request<Launched>("POST", `/api/workspaces/${segment(workspace)}/boards/${segment(board)}/fix`),
   plan: (workspace: string, id: string) => request<PlanDetail>("GET", planUrl(workspace, id)),
+  uploadImage: (workspace: string, image: Blob) => request<{ path: string }>("POST", `/api/workspaces/${segment(workspace)}/attachments`, image),
   createPlan: (workspace: string, input: string) =>
     request<{ id: string }>("POST", `/api/workspaces/${segment(workspace)}/plans`, { input }),
   resumePlan: (plan: Plan) => request<void>("POST", `${planUrl(plan.workspace, plan.id)}/resume`),
