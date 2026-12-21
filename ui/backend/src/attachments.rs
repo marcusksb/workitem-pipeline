@@ -55,14 +55,20 @@ pub fn record(path: &Path, workspace: &Path, text: &str) -> std::io::Result<()> 
     workitem::add_to_list(path, FIELD, &names)
 }
 
-/// Every image some workitem or plan record of the workspace still lists.
+/// Every image some workitem or plan record of the workspace still lists in its field or names
+/// in its text: a plan or a split item can pass `Image: <path>` lines into the briefs of the
+/// items it creates without listing them.
 fn listed(workspace: &Path) -> HashSet<String> {
     let items = fs::read_dir(workspace).into_iter().flatten().flatten().map(|e| e.path().join("workitem.md"));
     let plans = fs::read_dir(workspace.join("plans")).into_iter().flatten().flatten().map(|e| e.path());
     items
         .chain(plans)
         .filter_map(|path| fs::read_to_string(path).ok())
-        .flat_map(|text| workitem::split_list(workitem::frontmatter(&text).get(FIELD).map_or("", String::as_str)))
+        .flat_map(|text| {
+            let mut names = workitem::split_list(workitem::frontmatter(&text).get(FIELD).map_or("", String::as_str));
+            names.extend(named(workspace, &text));
+            names
+        })
         .collect()
 }
 
@@ -126,21 +132,24 @@ mod tests {
     }
 
     #[test]
-    fn release_keeps_images_another_record_lists() {
+    fn release_keeps_images_another_record_lists_or_names() {
         let ws = std::env::temp_dir().join(format!("attachments-{}", uuid()));
         fs::create_dir_all(ws.join("attachments")).unwrap();
         fs::create_dir_all(ws.join("b")).unwrap();
         fs::create_dir_all(ws.join("plans")).unwrap();
-        for name in ["a1.png", "b2.png", "c3.png"] {
+        fs::create_dir_all(ws.join("child")).unwrap();
+        for name in ["a1.png", "b2.png", "c3.png", "d4.png"] {
             fs::write(ws.join("attachments").join(name), "x").unwrap();
         }
         fs::write(ws.join("b/workitem.md"), "---\nattachments: b2.png\n---\n").unwrap();
+        fs::write(ws.join("child/workitem.md"), format!("---\ntitle: t\n---\n\nImage: {}/attachments/d4.png\n", ws.display())).unwrap();
         fs::write(ws.join("plans/ab.md"), "---\nattachments: c3.png\n---\n").unwrap();
         fs::write(ws.join("outside.png"), "x").unwrap();
-        release(&ws, "a1.png, b2.png, c3.png, ../outside.png");
+        release(&ws, "a1.png, b2.png, c3.png, d4.png, ../outside.png");
         assert!(!ws.join("attachments/a1.png").exists());
         assert!(ws.join("attachments/b2.png").exists());
         assert!(ws.join("attachments/c3.png").exists());
+        assert!(ws.join("attachments/d4.png").exists());
         assert!(ws.join("outside.png").exists());
         fs::remove_dir_all(&ws).unwrap();
     }

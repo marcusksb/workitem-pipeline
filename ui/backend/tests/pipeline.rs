@@ -3500,6 +3500,8 @@ async fn a_pasted_image_is_saved_in_the_workspace_and_its_path_returned() {
     assert_eq!(upload(&w, "app", "image/png", vec![], true).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(upload(&w, "nope", "image/png", png.clone(), true).await.0, StatusCode::NOT_FOUND);
     assert_eq!(upload(&w, "app", "image/png", png, false).await.0, StatusCode::UNAUTHORIZED);
+    // Above axum's 2 MB default, so this passes only with the route's raised limit.
+    assert_eq!(upload(&w, "app", "image/png", vec![0u8; 3 * 1024 * 1024], true).await.0, StatusCode::OK);
     let big = vec![0u8; 20 * 1024 * 1024 + 1];
     assert_eq!(upload(&w, "app", "image/png", big, true).await.0, StatusCode::PAYLOAD_TOO_LARGE);
 }
