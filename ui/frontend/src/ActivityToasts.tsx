@@ -3,7 +3,7 @@ import { AnimationEvent, useEffect, useRef, useState } from "react";
 import { ActivityEvent, ActivityKind, activityEvents } from "./activity";
 import { agentTerminal, api } from "./api";
 import { alertsFor } from "./boardState";
-import { CreateToast, killsOnClose, nextCreateToasts } from "./createToasts";
+import { CreateToast, killsOnClose, nextCreateToasts, startedWaiting } from "./createToasts";
 import { QUIPS, quipFor } from "./quips";
 import { AgentSession, Item, Pipelines } from "./types";
 import { beep } from "./useAlerts";
@@ -24,7 +24,7 @@ const sessionKey = (session: AgentSession) => `${session.workspace}/${session.na
  * newest on top, with confetti when an item is done. Toasts leave when their countdown bar runs out (paused while hovered); blocked ones stay. Clicking one calls `onOpen`.
  * The item open in the detail panel (`openKey`) gets no blocked toast while the page has focus.
  * Above them, outside the "+N more" count, one toast per `wi-new-*` create session (decision 75, see `nextCreateToasts`); × on the toast of a dead one kills it (`killsOnClose`).
- * `onWaiting` gets each create session that starts waiting for an answer, as it beeps, for the notification inbox.
+ * `onWaiting` gets each create session that starts waiting for an answer, as it beeps, for the notification inbox; not on the first sessions poll (`startedWaiting`).
  */
 export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, onWaiting }: { items: Item[] | undefined; sessions: AgentSession[] | undefined; pipelines: Pipelines | undefined; onOpen: (item: Item) => void; openKey: string | undefined; onWaiting: (session: AgentSession) => void }) {
   const before = useRef<Item[]>(undefined);
@@ -59,6 +59,7 @@ export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, on
   const leftCreates = useRef(new Set<string>());
   const [leavingCreates, setLeavingCreates] = useState<string[]>([]);
   const polledItems = useRef<Item[]>(undefined);
+  const sessionsPolled = useRef(false);
 
   useEffect(() => {
     if (!sessions) return;
@@ -66,10 +67,10 @@ export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, on
     polledItems.current = items;
     const previous = createsRef.current;
     const next = nextCreateToasts(previous, sessions.filter((s) => !leftCreates.current.has(sessionKey(s))), items, itemsPolled);
-    const startsWaiting = (toast: CreateToast) => toast.state === "waiting" && previous.find((p) => sessionKey(p.session) === sessionKey(toast.session))?.state !== "waiting";
-    const waiting = next.filter(startsWaiting);
-    if (waiting.length > 0) beep();
-    for (const toast of waiting) onWaiting(toast.session);
+    if (startedWaiting(previous, next).length > 0) beep();
+    // The beep also sounds for a session already waiting when the page loads; the inbox records only what starts waiting after that.
+    for (const session of startedWaiting(sessionsPolled.current ? previous : undefined, next)) onWaiting(session);
+    sessionsPolled.current = true;
     createsRef.current = next;
     setCreates(next);
   }, [sessions, items]);

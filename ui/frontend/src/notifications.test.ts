@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAP, DEDUPE_MS, InboxEvent, addEntries, inboxEvents, inboxTitle, markAllRead, parseInbox, timeAgo, unreadCount } from "./notifications";
+import { CAP, DEDUPE_MS, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, parseInbox, saveInbox, timeAgo, unreadCount } from "./notifications";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -74,6 +74,20 @@ describe("read state", () => {
   it("puts the count in the tab title", () => {
     expect(inboxTitle("Workload", 3)).toBe("(3) Workload");
     expect(inboxTitle("Workload", 0)).toBe("Workload");
+  });
+
+  it("takes the count off a title that already has one, so a remount does not count twice", () => {
+    expect(baseTitle("(3) Workload")).toBe("Workload");
+    expect(baseTitle("Workload")).toBe("Workload");
+    expect(inboxTitle(baseTitle(inboxTitle("Workload", 3)), 2)).toBe("(2) Workload");
+  });
+});
+
+describe("storage", () => {
+  it("says when there is no storage instead of reading an empty inbox", () => {
+    // vitest runs in node: there is no localStorage
+    expect(loadInbox()).toBeUndefined();
+    expect(saveInbox([])).toBe(false);
   });
 });
 

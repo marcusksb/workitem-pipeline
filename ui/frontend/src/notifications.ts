@@ -69,20 +69,22 @@ export function parseInbox(raw: string | null): InboxEntry[] {
   }
 }
 
-/** The inbox in localStorage; empty when storage cannot be read. */
-export function loadInbox(): InboxEntry[] {
+/** The inbox in localStorage; undefined when storage cannot be read, so the caller keeps what it has in memory. */
+export function loadInbox(): InboxEntry[] | undefined {
   try {
     return parseInbox(localStorage.getItem(INBOX_KEY));
   } catch {
-    return [];
+    return undefined;
   }
 }
 
-export function saveInbox(entries: InboxEntry[]) {
+/** Writes the inbox to localStorage; false when it cannot (no storage, quota), and the inbox lives only as long as the page. */
+export function saveInbox(entries: InboxEntry[]): boolean {
   try {
     localStorage.setItem(INBOX_KEY, JSON.stringify(entries));
+    return true;
   } catch {
-    // the inbox just lives as long as the page
+    return false;
   }
 }
 
@@ -114,3 +116,6 @@ export function timeAgo(at: number, now: number): string {
 
 /** The tab title with the unread count in front: `(3) Workload`. */
 export const inboxTitle = (base: string, unread: number) => (unread > 0 ? `(${unread}) ${base}` : base);
+
+/** The tab title without an unread count in front, so a remounted page does not count twice: `(3) Workload` → `Workload`. */
+export const baseTitle = (title: string) => title.replace(/^\(\d+\) /, "");

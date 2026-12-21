@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CreateToast, killsOnClose, nextCreateToasts } from "./createToasts";
+import { CreateToast, killsOnClose, nextCreateToasts, startedWaiting } from "./createToasts";
 import { item } from "./testFixtures";
 import { AgentSession } from "./types";
 
@@ -53,5 +53,20 @@ describe("killsOnClose", () => {
     expect(killsOnClose(toast("ended", true))).toBe(true);
     expect(killsOnClose(toast("ended", false))).toBe(false);
     for (const state of ["running", "waiting", "created"] as const) expect(killsOnClose(toast(state, false))).toBe(false);
+  });
+});
+
+describe("startedWaiting", () => {
+  it("names a session that starts waiting, once", () => {
+    const running = nextCreateToasts([], [session()], [], true);
+    const waiting = nextCreateToasts(running, [session({ waiting: true })], [], false);
+    expect(startedWaiting(running, waiting).map((s) => s.name)).toEqual(["wi-new-1"]);
+    expect(startedWaiting(waiting, nextCreateToasts(waiting, [session({ waiting: true })], [], false))).toEqual([]);
+  });
+
+  it("names a new session that is already waiting, but none on the first poll", () => {
+    const toasts = nextCreateToasts([], [session({ waiting: true })], [], true);
+    expect(startedWaiting([], toasts)).toHaveLength(1);
+    expect(startedWaiting(undefined, toasts)).toEqual([]);
   });
 });

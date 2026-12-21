@@ -1,25 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { INBOX_KEY, InboxEvent, addEntries, inboxEvents, inboxTitle, loadInbox, markAllRead, saveInbox, unreadCount } from "./notifications";
+import { INBOX_KEY, InboxEntry, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, saveInbox, unreadCount } from "./notifications";
 import { AgentSession, Item, Pipelines } from "./types";
 
 /**
  * The notification inbox (decision 123): its entries in localStorage, shared by every open tab through the `storage` event, fed by each
  * poll (`inboxEvents`) and by `add` (a create session that starts waiting). Opening it marks everything read; what was unread then (or
  * arrives while it is open) stays in `highlight` until it closes. The tab title carries the unread count.
+ * Without working storage the entries live in memory: a failed read keeps them, and after a failed write (quota) storage holds less than
+ * memory, so memory is read and other tabs' writes are ignored until a write succeeds again.
  */
 export function useInbox(items: Item[] | undefined, pipelines: Pipelines | undefined) {
-  const [entries, setEntries] = useState(loadInbox);
+  const [entries, setEntries] = useState(() => loadInbox() ?? []);
+  const latest = useRef(entries);
+  const unsaved = useRef(false);
   const [opened, setOpened] = useState(false);
   const [highlight, setHighlight] = useState<Set<string>>(() => new Set());
   const before = useRef<Item[]>(undefined);
 
   /** Read, change and write in one go, so another tab's entries written since are kept. */
-  const add = useCallback((events: InboxEvent[]) => {
-    if (events.length === 0) return;
-    const next = addEntries(loadInbox(), events, Date.now());
-    saveInbox(next);
+  const update = useCallback((change: (entries: InboxEntry[]) => InboxEntry[]) => {
+    const stored = unsaved.current ? undefined : loadInbox();
+    const next = change(stored ?? latest.current);
+    unsaved.current = !saveInbox(next);
+    latest.current = next;
     setEntries(next);
   }, []);
+
+  const add = useCallback(
+    (events: InboxEvent[]) => {
+      if (events.length > 0) update((list) => addEntries(list, events, Date.now()));
+    },
+    [update],
+  );
 
   useEffect(() => {
     if (!items) return;
@@ -30,7 +42,11 @@ export function useInbox(items: Item[] | undefined, pipelines: Pipelines | undef
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key === INBOX_KEY || event.key === null) setEntries(loadInbox());
+      if ((event.key !== INBOX_KEY && event.key !== null) || unsaved.current) return;
+      const stored = loadInbox();
+      if (!stored) return;
+      latest.current = stored;
+      setEntries(stored);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -42,14 +58,15 @@ export function useInbox(items: Item[] | undefined, pipelines: Pipelines | undef
     if (!opened || unread === 0) return;
     const fresh = entries.filter((e) => !e.read).map((e) => e.id);
     setHighlight((shown) => new Set([...shown, ...fresh]));
-    const next = markAllRead(loadInbox());
-    saveInbox(next);
-    setEntries(next);
-  }, [opened, unread, entries]);
+    update(markAllRead);
+  }, [opened, unread, entries, update]);
 
-  const base = useRef(document.title);
   useEffect(() => {
-    document.title = inboxTitle(base.current, unread);
+    const base = baseTitle(document.title);
+    document.title = inboxTitle(base, unread);
+    return () => {
+      document.title = base;
+    };
   }, [unread]);
 
   const addWaiting = useCallback(

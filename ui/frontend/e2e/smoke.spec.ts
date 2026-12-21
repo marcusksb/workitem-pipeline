@@ -964,6 +964,28 @@ test("a create session is a toast: spinner, amber while waiting, then a link to 
   tmux("set-option", "-t", "=wi-new-e2e:", "@workitem_waiting", "1");
   await expect(page.locator(".toast.tone-wait")).toContainText("Needs your answer");
 
+  // The inbox gets one row for it, linking to its terminal.
+  const bell = page.locator(".notification-bell");
+  await expect(bell).toHaveAttribute("aria-label", "Notifications, 1 unread");
+  await bell.click();
+  const row = page.locator(".notification-inbox .notification");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Needs your answer");
+  await expect(row).toHaveAttribute("href", /wi-new-e2e/);
+  await page.keyboard.press("Escape");
+  // A reload while it still waits adds no row, also after the one-minute dedupe.
+  await page.evaluate(() => {
+    const entries = JSON.parse(localStorage.getItem("workload.inbox")!);
+    localStorage.setItem("workload.inbox", JSON.stringify(entries.map((e: { at: number }) => ({ ...e, at: e.at - 3_600_000 }))));
+  });
+  await page.reload();
+  await expect(page.locator(".toast.tone-wait")).toContainText("Needs your answer");
+  await page.waitForTimeout(2500);
+  await expect(bell).toHaveAttribute("aria-label", "Notifications");
+  await bell.click();
+  await expect(row).toHaveCount(1);
+  await page.keyboard.press("Escape");
+
   mkdirSync(join(ws, "T-9-made"), { recursive: true });
   writeFileSync(join(ws, "T-9-made/workitem.md"), "---\ntitle: Made by the toast test\ntype: feature\nstage: analyze\nboard: default\nagent_status: ok\nissue: T-9\ncreated_by: wi-new-e2e\n---\n\n# Made\n");
   tmux("kill-session", "-t", "=wi-new-e2e");
@@ -971,6 +993,39 @@ test("a create session is a toast: spinner, amber while waiting, then a link to 
   await created.getByRole("button", { name: "Created: Made by the toast test" }).click();
   await expect(page).toHaveURL(/#demo\/T-9-made/);
   await expect(created).toHaveCount(0);
+});
+
+test("without localStorage the inbox keeps its rows in memory", async ({ page }) => {
+  await page.addInitScript(() => {
+    Storage.prototype.getItem = () => {
+      throw new Error("no storage");
+    };
+    Storage.prototype.setItem = () => {
+      throw new Error("no storage");
+    };
+  });
+  const tmux = (...args: string[]) => execFileSync("tmux", ["-L", socket, ...args]);
+  const names = ["wi-new-e2e-nostore-a", "wi-new-e2e-nostore-b"];
+  for (const name of names) {
+    tmux("new-session", "-d", "-s", name, "sleep 600");
+    tmux("set-option", "-t", `=${name}:`, "@workitem_workspace", ws);
+  }
+  try {
+    await page.goto(base);
+    await expect(page.locator(".toast", { hasText: "Creating workitem…" })).toHaveCount(2);
+    // Each new row adds to the ones before, and opening the inbox marks them read without emptying it.
+    const bell = page.locator(".notification-bell");
+    tmux("set-option", "-t", `=${names[0]}:`, "@workitem_waiting", "1");
+    await expect(bell).toHaveAttribute("aria-label", "Notifications, 1 unread");
+    tmux("set-option", "-t", `=${names[1]}:`, "@workitem_waiting", "1");
+    await expect(bell).toHaveAttribute("aria-label", "Notifications, 2 unread");
+    await bell.click();
+    await expect(page.locator(".notification-inbox .notification")).toHaveCount(2);
+    await expect(bell).toHaveAttribute("aria-label", "Notifications");
+    await expect(page.locator(".notification-inbox .notification")).toHaveCount(2);
+  } finally {
+    for (const name of names) tmux("kill-session", "-t", `=${name}`);
+  }
 });
 
 test("a chat session shows the conversation, takes messages, answers permissions and stops", async ({ page }) => {
