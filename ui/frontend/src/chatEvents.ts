@@ -41,7 +41,7 @@ export function withSent(state: ChatState, text: string): ChatState {
 }
 
 /** The agent is busy: a turn runs, or a sent message waits for it. Not folded into `running`: a `result` replayed
- *  after a reconnect would clear that while the message still waits. */
+ *  after a reconnect would clear that while the message still waits. A live `result` does clear `sent`. */
 export const isBusy = (state: ChatState) => state.running || state.sent.length > 0;
 
 /** A message the human queued while a turn ran can be sent: the stream is live, the agent is idle, and one waits. A replay passes through idle at every old `result`, hence `live`. */
@@ -142,8 +142,10 @@ function foldLine(draft: ChatState, line: string) {
     return;
   }
   // A result ends the turn; a session start (the backend's marker) means none runs until a user message.
+  // Live, it also drops what Claude never echoed (a local slash command, an echo that beat the POST); a replayed one must not.
   if (event.type === "result") {
     draft.running = false;
+    if (draft.live && draft.sent.length > 0) draft.sent = [];
     return;
   }
   // A (re)started session begins with an empty input, so a message it had not read is gone.

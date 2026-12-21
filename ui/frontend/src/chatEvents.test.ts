@@ -279,6 +279,19 @@ describe("flushes", () => {
     expect(flushes(fold(user("a"), result, live), false)).toBe(false);
   });
 
+  it("is true after a live result drops a sent message Claude never echoed", () => {
+    // A local slash command is answered with a result and no echo.
+    const command = fold(user("a"), result, live, { type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [] } }, result);
+    expect(flushes(fold(user("a"), result, live), true)).toBe(true);
+    expect(isBusy(command)).toBe(false);
+    const unechoed = applyLine(applyLine(withSent(fold(user("a"), result, live), "/login"), JSON.stringify(result)), JSON.stringify(result));
+    expect(flushes(unechoed, true)).toBe(true);
+    // The echo reached the client before the POST resolved, so withSent added an entry no echo removes.
+    const early = withSent(fold(user("a"), result, live, user("b")), "b");
+    expect(isBusy(early)).toBe(true);
+    expect(isBusy(applyLine(early, JSON.stringify(result)))).toBe(false);
+  });
+
   it("is false while a turn runs or a sent message waits", () => {
     expect(flushes(fold(user("a"), live), true)).toBe(false);
     expect(flushes(withSent(fold(user("a"), result, live), "b"), true)).toBe(false);
