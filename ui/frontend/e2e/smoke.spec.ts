@@ -1,7 +1,7 @@
 // Runs the built backend against a real tmux session; needs `cargo build` and `npm run build` first.
 import { expect, test } from "@playwright/test";
 import { ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -996,4 +996,47 @@ test("a chat session shows the conversation, takes messages, answers permissions
   // Stop writes an interrupt request to the input.
   await panel.getByRole("button", { name: "Stop" }).click();
   await expect.poll(() => readFileSync(input, "utf8")).toContain('"subtype":"interrupt"');
+});
+
+test("a message typed while a turn runs is queued and sent when the turn ends", async ({ page }) => {
+  const dir = join(ws, "T-11-queue");
+  const chat = join(dir, ".chat");
+  mkdirSync(chat, { recursive: true });
+  writeFileSync(join(dir, "workitem.md"), "---\ntitle: Queue item\ntype: feature\nstage: in_development\nboard: default\napproved: true\nagent_status: working\nissue: T-11\n---\n\n# Queue\n");
+  const input = join(chat, "c2.in.jsonl");
+  const output = join(chat, "c2.out.jsonl");
+  writeFileSync(input, "");
+  // The first turn is still running: the prompt was echoed and no result followed.
+  writeFileSync(output, JSON.stringify({ type: "user", message: { role: "user", content: "start" } }) + "\n");
+  execFileSync("tmux", ["-L", socket, "new-session", "-d", "-s", "wi-T-11-queue", "sleep", "600", ";", "set-option", "@workitem_workspace", ws, ";", "set-option", "@workitem_chat", "c2"]);
+
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Demo blocked item");
+  await page.goto(`${base.split("#")[0]}#demo/T-11-queue/agent`);
+  const panel = page.getByTestId("chat");
+  const box = panel.getByRole("textbox", { name: "Message" });
+  await expect(panel.getByRole("button", { name: "Stop" })).toBeVisible();
+  await box.fill("one more thing");
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  const queued = panel.getByTestId("queued-message");
+  await expect(queued).toContainText("Queued");
+  await expect(queued).toContainText("one more thing");
+  expect(readFileSync(input, "utf8")).toBe("");
+
+  // A second Enter while one is queued changes nothing; Remove puts the text back into the input.
+  await box.fill("another");
+  await box.press("Enter");
+  await expect(box).toHaveValue("another");
+  await box.fill("");
+  await queued.getByRole("button", { name: "Remove" }).click();
+  await expect(queued).toHaveCount(0);
+  await expect(box).toHaveValue("one more thing");
+  await box.press("Enter");
+  await expect(queued).toContainText("one more thing");
+
+  // The turn's result releases it.
+  appendFileSync(output, JSON.stringify({ type: "result", subtype: "success" }) + "\n");
+  await expect.poll(() => readFileSync(input, "utf8")).toContain("one more thing");
+  await expect(queued).toHaveCount(0);
 });

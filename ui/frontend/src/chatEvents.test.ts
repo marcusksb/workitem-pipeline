@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, requestedCommand, runRequest, typedCommand, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, requestedCommand, runRequest, typedCommand, editsOf, toolSummary, flushes, isBusy, withSent } from "./chatEvents";
 
 const fold = (...lines: unknown[]): ChatState => lines.reduce<ChatState>((state, line) => applyLine(state, typeof line === "string" ? line : JSON.stringify(line)), emptyChat);
 const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
@@ -259,5 +259,34 @@ describe("applyLines", () => {
       { type: "session_start" },
     ].map((line) => JSON.stringify(line));
     expect(applyLines(idle, noop)).toBe(idle);
+  });
+});
+
+describe("flushes", () => {
+  const live = { type: "workload_live" };
+  const result = { type: "result", subtype: "success" };
+
+  it("is false before the stream is live, and the marker makes it live", () => {
+    expect(emptyChat.live).toBe(false);
+    expect(fold(live).live).toBe(true);
+    expect(fold(live).conversation).toBeUndefined();
+    expect(fold({ ...live, conversation: "c1" }).conversation).toBe("c1");
+    expect(flushes(fold(user("a"), result), true)).toBe(false);
+  });
+
+  it("is true once live and idle, with a message queued", () => {
+    expect(flushes(fold(user("a"), result, live), true)).toBe(true);
+    expect(flushes(fold(user("a"), result, live), false)).toBe(false);
+  });
+
+  it("is false while a turn runs or a sent message waits", () => {
+    expect(flushes(fold(user("a"), live), true)).toBe(false);
+    expect(flushes(withSent(fold(user("a"), result, live), "b"), true)).toBe(false);
+  });
+
+  it("does not flush for a replay that ends mid-turn, and waits for the turn's result", () => {
+    const replayed = fold(user("a"), result, user("b"), live);
+    expect(flushes(replayed, true)).toBe(false);
+    expect(flushes(applyLine(replayed, JSON.stringify(result)), true)).toBe(true);
   });
 });
