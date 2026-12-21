@@ -38,6 +38,8 @@ export function Chat({ target }: { target: ChatTarget }) {
   const stuck = useRef(true);
   const key = JSON.stringify(target);
   const running = isBusy(state);
+  const ends = useRef(state.ends);
+  ends.current = state.ends;
   const lastUser = state.turns.map((turn) => turn.kind).lastIndexOf("user");
 
   useEffect(() => {
@@ -57,7 +59,8 @@ export function Chat({ target }: { target: ChatTarget }) {
       socket = new WebSocket(chatSocketUrl(JSON.parse(key) as ChatTarget));
       socket.onopen = () => {
         queue = [];
-        setState(emptyChat);
+        // `ends` survives: a send in flight compares it with the count from before its POST.
+        setState((state) => ({ ...emptyChat, ends: state.ends }));
         setError(undefined);
         // A message queued before the run was known may belong to the socket that closed: this one can follow another run.
         setQueued((queued) => (queued && !queued.failed && queued.conversation === undefined ? { ...queued, failed: true } : queued));
@@ -96,8 +99,9 @@ export function Chat({ target }: { target: ChatTarget }) {
     async (text: string) => {
       setError(undefined);
       try {
+        const before = ends.current;
         await chatApi.message(target, text);
-        setState((state) => withSent(state, text));
+        setState((state) => withSent(state, text, before));
         return true;
       } catch (e) {
         setError(message(e));
@@ -159,7 +163,7 @@ export function Chat({ target }: { target: ChatTarget }) {
         {state.requests.map((request) => (
           <RequestCard key={request.id} request={request} target={target} onError={setError} />
         ))}
-        {/* The running turn's state goes above the messages waiting for it (a start's first message, 121, or one sent meanwhile). */}
+        {/* The running turn's state goes above the messages waiting for it (a start's first message, 122, or one sent meanwhile). */}
         {state.turns.length === 0 && state.requests.length === 0 ? (
           // Claude echoes the first message only once it has started up, which takes a few seconds.
           <div className="text-sm text-muted-foreground motion-safe:animate-pulse">Starting the session…</div>

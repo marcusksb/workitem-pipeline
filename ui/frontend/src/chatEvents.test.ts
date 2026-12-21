@@ -289,6 +289,43 @@ describe("flushes", () => {
     expect(flushes(fold(user("a"), result, live), false)).toBe(false);
   });
 
+  it("is true after a live result drops a sent message Claude never echoed", () => {
+    // A local slash command is answered with a result and no echo.
+    const command = fold(user("a"), result, live, { type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [] } }, result);
+    expect(flushes(fold(user("a"), result, live), true)).toBe(true);
+    expect(isBusy(command)).toBe(false);
+    const unechoed = applyLine(applyLine(withSent(fold(user("a"), result, live), "/login"), JSON.stringify(result)), JSON.stringify(result));
+    expect(flushes(unechoed, true)).toBe(true);
+    // The echo reached the client before the POST resolved, so withSent added an entry no echo removes.
+    const early = withSent(fold(user("a"), result, live, user("b")), "b");
+    expect(isBusy(early)).toBe(true);
+    expect(isBusy(applyLine(early, JSON.stringify(result)))).toBe(false);
+  });
+
+  it("is false after a send whose result beat the POST", () => {
+    const idle = fold(user("a"), result, live);
+    // `/cost` is answered before chatApi.message resolves; withSent gets the `ends` from before the POST.
+    const answered = applyLine(idle, JSON.stringify(result));
+    expect(isBusy(withSent(answered, "/cost", idle.ends))).toBe(false);
+    expect(isBusy(withSent(idle, "b", idle.ends))).toBe(true);
+  });
+
+  it("is false while a sent message waits behind a turn Claude Code started itself", () => {
+    const wakeup = { type: "user", wakeup_source: "loop_wakeup", message: { role: "user", content: "wake up" } };
+    const sent = withSent(fold(user("a"), result, live), "b");
+    const after = applyLines(sent, [JSON.stringify(wakeup), JSON.stringify(result)]);
+    expect(after.sent).toEqual(["b"]);
+    expect(flushes(after, true)).toBe(false);
+  });
+
+  it("is true after a live result of a skill command whose instructions came before its echo", () => {
+    const skill = { type: "user", isSynthetic: true, message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: ..." }] } };
+    const sent = withSent(fold(user("a"), result, live), "/monitor-pr 1");
+    const after = applyLines(sent, [JSON.stringify(skill), JSON.stringify(user("<command-message>monitor-pr</command-message>")), JSON.stringify(result)]);
+    expect(after.sent).toEqual([]);
+    expect(flushes(after, true)).toBe(true);
+  });
+
   it("is false while a turn runs or a sent message waits", () => {
     expect(flushes(fold(user("a"), live), true)).toBe(false);
     expect(flushes(withSent(fold(user("a"), result, live), "b"), true)).toBe(false);

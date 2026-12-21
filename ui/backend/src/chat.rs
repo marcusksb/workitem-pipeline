@@ -61,7 +61,7 @@ impl Chat {
         self.dir.join(format!("{}.out.jsonl", self.id))
     }
 
-    /// The human's first message while the launch prompt's turn runs (decision 121): the turn-end
+    /// The human's first message while the launch prompt's turn runs (decision 122): the turn-end
     /// hook (`workitem-notify --turn-end`) moves it into the input. Claude reads a line queued in
     /// the input during a turn into that turn, so the message would arrive mid-work.
     pub fn next(&self) -> PathBuf {
