@@ -162,7 +162,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const blockedChildren = children.filter(isBlocked).length;
   const waitsOn = openDependencies(live, items, pipelines).length;
   /** A blocked parent without a session is most likely held up by its children (the features board's watcher blocks it for them). */
-  const tab = routeTab ?? (!live.session && isBlocked(live) && blockedChildren > 0 ? "children" : live.session || isBlocked(live) ? "agent" : "brief");
+  const tab = routeTab ?? (!live.session && isBlocked(live) && blockedChildren > 0 ? "children" : "agent");
   const kindIcon = KIND_ICONS[live.kind.trim().toLowerCase()];
   const path = itemTerminal(item.workspace, item.dir);
   const edit = () => {
@@ -218,6 +218,10 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
         <Tabs value={tab} activationMode="manual" onValueChange={(value) => onTab(value as Tab)} className="min-h-[420px] flex-1 gap-3">
           <div className="flex items-end gap-2 border-b border-border">
             <TabsList className="min-w-0 flex-1 flex-wrap border-b-0">
+              <TabsTrigger value="agent">
+                <IconTerminalSquare />
+                Agent
+              </TabsTrigger>
               <TabsTrigger value="brief">
                 <IconFileText />
                 Brief
@@ -253,10 +257,6 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
                   {blockedChildren > 0 && <Badge variant="danger">{blockedChildren}</Badge>}
                 </TabsTrigger>
               )}
-              <TabsTrigger value="agent">
-                <IconTerminalSquare />
-                Agent
-              </TabsTrigger>
               <TabsTrigger value="costs">
                 <IconDollar />
                 Costs

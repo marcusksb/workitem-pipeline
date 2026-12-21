@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, requestedCommand, runRequest, typedCommand, editsOf, toolSummary, isBusy, withSent } from "./chatEvents";
+import { answerMessage, applyLine, applyLines, bangCommands, ChatState, emptyChat, inputKey, questionsOf, requestedCommand, runRequest, typedCommand, editsOf, toolSummary, flushes, isBusy, withSent } from "./chatEvents";
 
 const fold = (...lines: unknown[]): ChatState => lines.reduce<ChatState>((state, line) => applyLine(state, typeof line === "string" ? line : JSON.stringify(line)), emptyChat);
 const user = (content: unknown) => ({ type: "user", message: { role: "user", content } });
@@ -102,6 +102,16 @@ describe("applyLine", () => {
     expect(echoed.sent).toEqual(["one"]);
     expect(echoed.turns.map((turn) => turn.kind === "user" && turn.text)).toEqual(["start", "other", "two"]);
     expect(isBusy(apply(sent, { type: "session_start" }))).toBe(false);
+  });
+
+  it("shows the first message of a start as sent until Claude echoes it", () => {
+    const start = [{ type: "session_start", queued: "do X" }, user("the launch prompt"), { type: "result" }];
+    const started = fold(...start);
+    expect(started.sent).toEqual(["do X"]);
+    expect(isBusy(started)).toBe(true);
+    const echoed = fold(...start, user("do X"));
+    expect(echoed.sent).toEqual([]);
+    expect(echoed.turns.map((turn) => turn.kind === "user" && turn.text)).toEqual(["the launch prompt", "do X"]);
   });
 
   it("keeps the pending permission requests of the last frame", () => {
@@ -259,5 +269,71 @@ describe("applyLines", () => {
       { type: "session_start" },
     ].map((line) => JSON.stringify(line));
     expect(applyLines(idle, noop)).toBe(idle);
+  });
+});
+
+describe("flushes", () => {
+  const live = { type: "workload_live" };
+  const result = { type: "result", subtype: "success" };
+
+  it("is false before the stream is live, and the marker makes it live", () => {
+    expect(emptyChat.live).toBe(false);
+    expect(fold(live).live).toBe(true);
+    expect(fold(live).conversation).toBeUndefined();
+    expect(fold({ ...live, conversation: "c1" }).conversation).toBe("c1");
+    expect(flushes(fold(user("a"), result), true)).toBe(false);
+  });
+
+  it("is true once live and idle, with a message queued", () => {
+    expect(flushes(fold(user("a"), result, live), true)).toBe(true);
+    expect(flushes(fold(user("a"), result, live), false)).toBe(false);
+  });
+
+  it("is true after a live result drops a sent message Claude never echoed", () => {
+    // A local slash command is answered with a result and no echo.
+    const command = fold(user("a"), result, live, { type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [] } }, result);
+    expect(flushes(fold(user("a"), result, live), true)).toBe(true);
+    expect(isBusy(command)).toBe(false);
+    const unechoed = applyLine(applyLine(withSent(fold(user("a"), result, live), "/login"), JSON.stringify(result)), JSON.stringify(result));
+    expect(flushes(unechoed, true)).toBe(true);
+    // The echo reached the client before the POST resolved, so withSent added an entry no echo removes.
+    const early = withSent(fold(user("a"), result, live, user("b")), "b");
+    expect(isBusy(early)).toBe(true);
+    expect(isBusy(applyLine(early, JSON.stringify(result)))).toBe(false);
+  });
+
+  it("is false after a send whose result beat the POST", () => {
+    const idle = fold(user("a"), result, live);
+    // `/cost` is answered before chatApi.message resolves; withSent gets the `ends` from before the POST.
+    const answered = applyLine(idle, JSON.stringify(result));
+    expect(isBusy(withSent(answered, "/cost", idle.ends))).toBe(false);
+    expect(isBusy(withSent(idle, "b", idle.ends))).toBe(true);
+  });
+
+  it("is false while a sent message waits behind a turn Claude Code started itself", () => {
+    const wakeup = { type: "user", wakeup_source: "loop_wakeup", message: { role: "user", content: "wake up" } };
+    const sent = withSent(fold(user("a"), result, live), "b");
+    const after = applyLines(sent, [JSON.stringify(wakeup), JSON.stringify(result)]);
+    expect(after.sent).toEqual(["b"]);
+    expect(flushes(after, true)).toBe(false);
+  });
+
+  it("is true after a live result of a skill command whose instructions came before its echo", () => {
+    const skill = { type: "user", isSynthetic: true, message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: ..." }] } };
+    const sent = withSent(fold(user("a"), result, live), "/monitor-pr 1");
+    const after = applyLines(sent, [JSON.stringify(skill), JSON.stringify(user("<command-message>monitor-pr</command-message>")), JSON.stringify(result)]);
+    expect(after.sent).toEqual([]);
+    expect(flushes(after, true)).toBe(true);
+  });
+
+  it("is false while a turn runs or a sent message waits", () => {
+    expect(flushes(fold(user("a"), live), true)).toBe(false);
+    expect(flushes(withSent(fold(user("a"), result, live), "b"), true)).toBe(false);
+  });
+
+  it("does not flush for a replay that ends mid-turn, and waits for the turn's result", () => {
+    const replayed = fold(user("a"), result, user("b"), live);
+    expect(flushes(replayed, true)).toBe(false);
+    expect(flushes(applyLine(replayed, JSON.stringify(result)), true)).toBe(true);
   });
 });

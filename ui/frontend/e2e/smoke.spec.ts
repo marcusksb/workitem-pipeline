@@ -1,7 +1,7 @@
 // Runs the built backend against a real tmux session; needs `cargo build` and `npm run build` first.
 import { expect, test } from "@playwright/test";
 import { ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -169,12 +169,31 @@ test("approve at the gate from the gate bar", async ({ page }) => {
 
   // Approving moves the item on, to the stage the gate names.
   await gateColumn.getByText("Approve me").click();
+  // The Agent tab opens first: without a session, the tab row and the start box offer to start one.
+  await expect(page.locator(".detail").getByRole("button", { name: "Start agent session", exact: true })).toHaveCount(2);
+  await expect(page.locator(".detail").getByRole("button", { name: "Discuss brief" })).toHaveCount(1);
+  await page.getByRole("tab", { name: "Brief", exact: true }).click();
   await expect(page.locator(".detail").getByRole("button", { name: "Discuss brief" })).toHaveCount(2);
-  // Without a session, the tab row offers to start one.
-  await expect(page.locator(".detail").getByRole("button", { name: "Start agent session", exact: true })).toBeVisible();
   await page.locator(".detail").getByRole("button", { name: "Approve", exact: true }).click();
   await expect(page.locator(".column", { hasText: "in development" })).toContainText("Approve me");
   await expect(gateColumn).not.toContainText("Approve me");
+});
+
+test("the Agent tab comes first and an item without a session offers a message to start one with", async ({ page }) => {
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Brief waiting");
+  // Without a tab in the URL, the Agent tab is open, with the start box focused.
+  await page.goto(`${base.split("#")[0]}#demo/T-2-gate`);
+  await expect(page.locator(".detail").getByRole("tab").first()).toHaveText("Agent");
+  await expect(page.getByRole("tab", { name: "Agent" })).toHaveAttribute("aria-selected", "true");
+  // The tab row has an icon of the same name, so the composer is addressed by its form.
+  const composer = page.locator(".detail form");
+  const box = composer.getByRole("textbox", { name: "Message the agent to start a session…" });
+  await expect(box).toBeFocused();
+  const send = composer.getByRole("button", { name: "Start agent session", exact: true });
+  await expect(send).toBeDisabled();
+  await box.fill("do the X thing");
+  await expect(send).toBeEnabled();
 });
 
 test("deep links and history navigate items and tabs", async ({ page }) => {
@@ -1043,4 +1062,47 @@ test("a chat session shows the conversation, takes messages, answers permissions
   // Stop writes an interrupt request to the input.
   await panel.getByRole("button", { name: "Stop" }).click();
   await expect.poll(() => readFileSync(input, "utf8")).toContain('"subtype":"interrupt"');
+});
+
+test("a message typed while a turn runs is queued and sent when the turn ends", async ({ page }) => {
+  const dir = join(ws, "T-11-queue");
+  const chat = join(dir, ".chat");
+  mkdirSync(chat, { recursive: true });
+  writeFileSync(join(dir, "workitem.md"), "---\ntitle: Queue item\ntype: feature\nstage: in_development\nboard: default\napproved: true\nagent_status: working\nissue: T-11\n---\n\n# Queue\n");
+  const input = join(chat, "c2.in.jsonl");
+  const output = join(chat, "c2.out.jsonl");
+  writeFileSync(input, "");
+  // The first turn is still running: the prompt was echoed and no result followed.
+  writeFileSync(output, JSON.stringify({ type: "user", message: { role: "user", content: "start" } }) + "\n");
+  execFileSync("tmux", ["-L", socket, "new-session", "-d", "-s", "wi-T-11-queue", "sleep", "600", ";", "set-option", "@workitem_workspace", ws, ";", "set-option", "@workitem_chat", "c2"]);
+
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Demo blocked item");
+  await page.goto(`${base.split("#")[0]}#demo/T-11-queue/agent`);
+  const panel = page.getByTestId("chat");
+  const box = panel.getByRole("textbox", { name: "Message" });
+  await expect(panel.getByRole("button", { name: "Stop" })).toBeVisible();
+  await box.fill("one more thing");
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  const queued = panel.getByTestId("queued-message");
+  await expect(queued).toContainText("Queued");
+  await expect(queued).toContainText("one more thing");
+  expect(readFileSync(input, "utf8")).toBe("");
+
+  // A second Enter while one is queued changes nothing; Remove puts the text back into the input.
+  await box.fill("another");
+  await box.press("Enter");
+  await expect(box).toHaveValue("another");
+  await box.fill("");
+  await queued.getByRole("button", { name: "Remove" }).click();
+  await expect(queued).toHaveCount(0);
+  await expect(box).toHaveValue("one more thing");
+  await box.press("Enter");
+  await expect(queued).toContainText("one more thing");
+
+  // The turn's result releases it.
+  appendFileSync(output, JSON.stringify({ type: "result", subtype: "success" }) + "\n");
+  await expect.poll(() => readFileSync(input, "utf8")).toContain("one more thing");
+  await expect(queued).toHaveCount(0);
 });
