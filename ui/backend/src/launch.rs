@@ -55,7 +55,7 @@ impl Place<'_> {
 /// existing or to create, in `WORKITEM_WORKTREE` (decision 80); on a board without a repo it
 /// starts in the item folder with the workspace and every board's repo added. A workspace session
 /// starts in the workspace folder with every board's repo added. `message` is the human's first
-/// message (decision 119): it ends a terminal session's prompt, and a chat session sends it when
+/// message (decision 120): it ends a terminal session's prompt, and a chat session sends it when
 /// the launch prompt's turn ends (`Chat::next`); either way it is in place before the agent starts.
 pub async fn spawn(state: &AppState, session: &str, workspace: &Workspace, scope: Scope<'_>, prompt: &str, message: Option<&str>, model_override: Option<&str>) -> Result<(), String> {
     launch(state, session, workspace, scope, Some(prompt), message, model_override, None).await
@@ -522,7 +522,7 @@ fn item_settings(state: &AppState, chat: bool) -> Result<OsString, String> {
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut settings: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     add_turn_end_hook(state, &mut settings);
-    // The next turn (a message queued while a turn ran included, decision 119) works again.
+    // The next turn (a message queued while a turn ran included, decision 120) works again.
     settings["hooks"]["UserPromptSubmit"] = hook(state, "workitem-notify", " --turn-start");
     Ok(settings.to_string().into())
 }
