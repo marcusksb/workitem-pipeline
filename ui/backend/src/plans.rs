@@ -215,7 +215,7 @@ pub fn uuid() -> String {
 }
 
 fn topic(input: &str) -> String {
-    // A pasted image is an `Image: <path>` line (decision 119), not a topic.
+    // A pasted image is an `Image: <path>` line (decision 120), not a topic.
     let line = input.lines().map(str::trim).find(|line| !line.is_empty() && !line.starts_with("Image: ")).unwrap_or("Pasted image");
     match line.char_indices().nth(TOPIC_MAX - 1) {
         Some((end, _)) => format!("{}…", &line[..end]),

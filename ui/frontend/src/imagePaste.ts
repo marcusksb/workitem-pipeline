@@ -1,7 +1,7 @@
 import { ClipboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, Unauthorized } from "./api";
 
-/** Images pasted into a composer (decision 119): each is uploaded to the workspace at once, and the
+/** Images pasted into a composer (decision 120): each is uploaded to the workspace at once, and the
  * text sent names the saved files, so any agent can open them by path. */
 
 export type PastedImage = { id: number; path: string; preview: string };

@@ -1,4 +1,4 @@
-//! Images pasted into the chat, New workitem and plan inputs (decision 119): saved as files in the
+//! Images pasted into the chat, New workitem and plan inputs (decision 120): saved as files in the
 //! workspace, so every kind of session can read them by path.
 
 use axum::{
