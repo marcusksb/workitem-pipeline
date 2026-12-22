@@ -227,6 +227,29 @@ test("text typed on the Agent tab keeps it when the item reaches the gate", asyn
   writeFileSync(file, original);
 });
 
+test("shortcuts, and typing on an Agent tab the URL named, do not keep it at the gate", async ({ page }) => {
+  const file = join(ws, "T-3-approve/workitem.md");
+  const original = readFileSync(file, "utf8");
+  writeFileSync(file, original.replace(/^stage: .*$/m, "stage: analyze"));
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  await page.goto(`${base.split("#")[0]}#demo/T-3-approve`);
+  const detail = page.locator(".detail");
+  const box = detail.getByPlaceholder("Message the agent to start a session…");
+  const brief = detail.getByRole("tab", { name: "Brief", exact: true });
+  await expect(detail.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await box.press("Shift");
+  await box.press("Meta");
+  writeFileSync(file, original.replace(/^stage: .*$/m, "stage: ready_for_development"));
+  await expect(brief).toHaveAttribute("aria-selected", "true");
+
+  await detail.getByRole("tab", { name: "Agent", exact: true }).click();
+  await box.pressSequentially("Look");
+  await page.goBack();
+  await expect(brief).toHaveAttribute("aria-selected", "true");
+  writeFileSync(file, original);
+});
+
 test("deep links and history navigate items and tabs", async ({ page }) => {
   await page.goto(base);
   await page.locator(".board").getByText("Demo blocked item").click();
@@ -1085,8 +1108,49 @@ test("a message typed while a turn runs is queued and sent when the turn ends", 
   await box.press("Enter");
   await expect(queued).toContainText("one more thing");
 
+  // Reopened without a tab in the URL, at a gate: the chat stays open, because only an open chat sends the message.
+  const file = join(dir, "workitem.md");
+  await page.evaluate(() => (location.hash = "#demo/T-3-approve"));
+  await expect(panel).toHaveCount(0);
+  writeFileSync(file, readFileSync(file, "utf8").replace("stage: in_development", "stage: ready_for_development"));
+  await page.evaluate(() => (location.hash = "#demo/T-11-queue"));
+  await expect(page.locator(".detail").getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await expect(queued).toContainText("one more thing");
+
   // The turn's result releases it.
   appendFileSync(output, JSON.stringify({ type: "result", subtype: "success" }) + "\n");
   await expect.poll(() => readFileSync(input, "utf8")).toContain("one more thing");
   await expect(queued).toHaveCount(0);
+});
+
+test("options picked in a question card keep the Agent tab when the item reaches the gate", async ({ page }) => {
+  const dir = join(ws, "T-12-picks");
+  const chat = join(dir, ".chat");
+  const file = join(dir, "workitem.md");
+  mkdirSync(chat, { recursive: true });
+  const content = "---\ntitle: Picks item\ntype: feature\nstage: analyze\nboard: default\napproved: true\nagent_status: working\nissue: T-12\n---\n\n# Picks\n";
+  writeFileSync(file, content);
+  writeFileSync(join(chat, "c3.in.jsonl"), "");
+  const ask = { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Blue" }, { label: "Red" }] }] };
+  writeFileSync(
+    join(chat, "c3.out.jsonl"),
+    [
+      { type: "user", message: { role: "user", content: "start" } },
+      { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "q1", name: "AskUserQuestion", input: ask }] } },
+      { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "q1", is_error: true, content: "timed out" }] } },
+      { type: "result", subtype: "success" },
+    ]
+      .map((line) => JSON.stringify(line) + "\n")
+      .join(""),
+  );
+  execFileSync("tmux", ["-L", socket, "new-session", "-d", "-s", "wi-T-12-picks", "sleep", "600", ";", "set-option", "@workitem_workspace", ws, ";", "set-option", "@workitem_chat", "c3"]);
+
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Picks item");
+  await page.goto(`${base.split("#")[0]}#demo/T-12-picks`);
+  const blue = page.getByTestId("question-card").getByRole("button", { name: "Blue" });
+  await blue.click();
+  writeFileSync(file, content.replace("stage: analyze", "stage: ready_for_development"));
+  await expect(page.locator(".detail").getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await expect(blue).toHaveAttribute("aria-pressed", "true");
 });

@@ -21,7 +21,7 @@ import { IssueBadge } from "./LinkBadges";
 import { ActionBar, ErrorText, Muted, prose, scroll, SidePanel } from "./parts";
 import { STAGE_DOT } from "./tone";
 import { Tab } from "./url";
-import { Chat } from "./Chat";
+import { Chat, hasQueued } from "./Chat";
 import { Terminal } from "./Terminal";
 import { usePolling } from "./usePolling";
 import { useRun } from "./useRun";
@@ -149,8 +149,8 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const runner = useRun(() => void reload());
   /** The body the editor started from; set while the brief is being edited. */
   const [editing, setEditing] = useState<string>();
-  /** Set once the human typed or pasted on the Agent tab. */
-  const [typed, setTyped] = useState(false);
+  /** Set once the human typed, pasted or picked an answer on the Agent tab, or while a message queued there earlier waits to go out. */
+  const [holdsAgent, setHoldsAgent] = useState(() => Boolean(item.session && item.chat) && hasQueued({ workspace: item.workspace, item: item.dir }));
   /** False once the panel is gone; App keys it per item, so switching items unmounts it. */
   const mounted = useRef(true);
   useEffect(() => {
@@ -163,8 +163,12 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const children = family.filter((i) => i.parent === item.dir);
   const blockedChildren = children.filter(isBlocked).length;
   const waitsOn = openDependencies(live, items, pipelines).length;
-  /** An open brief edit, or typing on the Agent tab, holds its tab: unmounting it loses the text (or a queued message's send), and the stage can change under it. */
-  const tab = routeTab ?? (editing !== undefined ? "brief" : typed ? "agent" : defaultTab(live, blockedChildren));
+  /** An open brief edit, or input on the Agent tab, holds its tab: unmounting it loses the input (or a queued message's send), and the stage can change under it. */
+  const tab = routeTab ?? (editing !== undefined ? "brief" : holdsAgent ? "agent" : defaultTab(live, blockedChildren));
+  /** Not when the URL names the tab: it stays anyway, and going back to a URL without one shows the default again. */
+  const holdAgent = () => {
+    if (!routeTab) setHoldsAgent(true);
+  };
   const kindIcon = KIND_ICONS[live.kind.trim().toLowerCase()];
   const path = itemTerminal(item.workspace, item.dir);
   const edit = () => {
@@ -360,13 +364,20 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
               <Children items={children} onSelect={onSelect} onDone={() => void reload()} />
             </TabsContent>
           )}
-          {/* Keys are captured, because xterm stops them. Input (dictation) must not be: a render before the text box's onChange resets its text. */}
+          {/* Keys and pastes are captured, because xterm stops them. Input (dictation) must not be: a render before the text box's onChange resets its text. */}
           <TabsContent
             value="agent"
             className="flex min-h-0 flex-col pb-4"
-            onKeyDownCapture={() => setTyped(true)}
-            onInput={() => setTyped(true)}
-            onPaste={() => setTyped(true)}
+            onKeyDownCapture={(event) => {
+              // Shortcuts (Cmd+Tab, Cmd+K) and moving the focus are not typing.
+              if (!event.metaKey && !["Shift", "Control", "Alt", "Tab"].includes(event.key)) holdAgent();
+            }}
+            onInput={holdAgent}
+            onPasteCapture={holdAgent}
+            onClick={(event) => {
+              // The picked options of a question card.
+              if ((event.target as Element).closest("button[aria-pressed]")) holdAgent();
+            }}
           >
             <AgentActions item={live} onDone={() => void reload()} />
             {live.session && (live.chat ? <Chat key={path} target={{ workspace: live.workspace, item: live.dir }} /> : <Terminal path={path} />)}
