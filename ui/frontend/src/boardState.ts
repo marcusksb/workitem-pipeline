@@ -4,7 +4,7 @@ import type { Tab } from "./url";
 export const isBlocked = (item: Item) => item.agent_status.startsWith("blocked");
 
 /**
- * The detail panel's tab when the URL names none. An item at a gate waits for a human to read its brief (decision 124).
+ * The detail panel's tab when the URL names none. An item at a gate waits for a human to read its brief (decision 125).
  * A blocked parent without a session is most likely held up by its children (the features board's watcher blocks it for them).
  */
 export const defaultTab = (item: Item, blockedChildren: number): Tab =>

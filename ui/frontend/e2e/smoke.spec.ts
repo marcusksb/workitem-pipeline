@@ -437,6 +437,53 @@ test("the top bar's toggle switches light and dark and the choice survives a rel
   await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
 });
 
+test("the bell counts unread notifications and opening the inbox under it clears it", async ({ page }) => {
+  await page.goto(base);
+  const bell = page.locator(".notification-bell");
+  await expect(bell).toBeVisible();
+  const entry = (id: string, dir: string, title: string, text: string) => ({ id, kind: "blocked", workspace: "demo", dir, title, text, at: Date.now(), read: false });
+  await page.evaluate(
+    (entries) => localStorage.setItem("workload.inbox", JSON.stringify(entries)),
+    [entry("a", "T-1-demo", "Demo blocked item", "Blocked: need your answer"), entry("b", "gone", "Gone item", "Blocked: old")],
+  );
+  await page.reload();
+  await expect(bell).toHaveAttribute("aria-label", "Notifications, 2 unread");
+  await expect(page).toHaveTitle("(2) Workload");
+
+  await bell.click();
+  const inbox = page.locator(".notification-inbox");
+  await expect(inbox.locator(".notification")).toHaveCount(2);
+  // A panel anchored under the bell and right-aligned to it, not a centered modal.
+  const bellBox = (await bell.boundingBox())!;
+  const inboxBox = (await inbox.boundingBox())!;
+  expect(inboxBox.y).toBeGreaterThanOrEqual(bellBox.y + bellBox.height);
+  expect(Math.abs(inboxBox.x + inboxBox.width - (bellBox.x + bellBox.width))).toBeLessThan(2);
+  await expect(inbox.locator(".notification.unread")).toHaveCount(2);
+  await expect(inbox.locator(".notification").nth(1)).toContainText("removed");
+  await expect(bell).toHaveAttribute("aria-label", "Notifications");
+  await expect(page.locator(".notification-badge")).toHaveCount(0);
+  await expect(page).toHaveTitle("Workload");
+
+  // A click outside closes it, and the highlight is gone when it opens again.
+  await page.mouse.click(10, inboxBox.y + inboxBox.height + 40);
+  await expect(inbox).toHaveCount(0);
+  await bell.click();
+  await expect(inbox.locator(".notification.unread")).toHaveCount(0);
+  // A second click on the bell closes it too, and so does Esc.
+  await bell.click();
+  await expect(inbox).toHaveCount(0);
+  await bell.click();
+  await page.keyboard.press("Escape");
+  await expect(inbox).toHaveCount(0);
+
+  // Opening a row opens its item and closes the panel.
+  await bell.click();
+  await inbox.getByRole("button", { name: /Demo blocked item/ }).click();
+  await expect(inbox).toHaveCount(0);
+  await expect(page.locator(".detail")).toContainText("Demo blocked item");
+  await page.evaluate(() => localStorage.removeItem("workload.inbox"));
+});
+
 test("the sidebar opens the workspace's settings, watchers and a new plan", async ({ page }) => {
   await page.goto(base);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -971,6 +1018,28 @@ test("a create session is a toast: spinner, amber while waiting, then a link to 
   tmux("set-option", "-t", "=wi-new-e2e:", "@workitem_waiting", "1");
   await expect(page.locator(".toast.tone-wait")).toContainText("Needs your answer");
 
+  // The inbox gets one row for it, linking to its terminal.
+  const bell = page.locator(".notification-bell");
+  await expect(bell).toHaveAttribute("aria-label", "Notifications, 1 unread");
+  await bell.click();
+  const row = page.locator(".notification-inbox .notification");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Needs your answer");
+  await expect(row).toHaveAttribute("href", /wi-new-e2e/);
+  await page.keyboard.press("Escape");
+  // A reload while it still waits adds no row, also after the one-minute dedupe.
+  await page.evaluate(() => {
+    const entries = JSON.parse(localStorage.getItem("workload.inbox")!);
+    localStorage.setItem("workload.inbox", JSON.stringify(entries.map((e: { at: number }) => ({ ...e, at: e.at - 3_600_000 }))));
+  });
+  await page.reload();
+  await expect(page.locator(".toast.tone-wait")).toContainText("Needs your answer");
+  await page.waitForTimeout(2500);
+  await expect(bell).toHaveAttribute("aria-label", "Notifications");
+  await bell.click();
+  await expect(row).toHaveCount(1);
+  await page.keyboard.press("Escape");
+
   mkdirSync(join(ws, "T-9-made"), { recursive: true });
   writeFileSync(join(ws, "T-9-made/workitem.md"), "---\ntitle: Made by the toast test\ntype: feature\nstage: analyze\nboard: default\nagent_status: ok\nissue: T-9\ncreated_by: wi-new-e2e\n---\n\n# Made\n");
   tmux("kill-session", "-t", "=wi-new-e2e");
@@ -978,6 +1047,39 @@ test("a create session is a toast: spinner, amber while waiting, then a link to 
   await created.getByRole("button", { name: "Created: Made by the toast test" }).click();
   await expect(page).toHaveURL(/#demo\/T-9-made/);
   await expect(created).toHaveCount(0);
+});
+
+test("without localStorage the inbox keeps its rows in memory", async ({ page }) => {
+  await page.addInitScript(() => {
+    Storage.prototype.getItem = () => {
+      throw new Error("no storage");
+    };
+    Storage.prototype.setItem = () => {
+      throw new Error("no storage");
+    };
+  });
+  const tmux = (...args: string[]) => execFileSync("tmux", ["-L", socket, ...args]);
+  const names = ["wi-new-e2e-nostore-a", "wi-new-e2e-nostore-b"];
+  for (const name of names) {
+    tmux("new-session", "-d", "-s", name, "sleep 600");
+    tmux("set-option", "-t", `=${name}:`, "@workitem_workspace", ws);
+  }
+  try {
+    await page.goto(base);
+    await expect(page.locator(".toast", { hasText: "Creating workitem…" })).toHaveCount(2);
+    // Each new row adds to the ones before, and opening the inbox marks them read without emptying it.
+    const bell = page.locator(".notification-bell");
+    tmux("set-option", "-t", `=${names[0]}:`, "@workitem_waiting", "1");
+    await expect(bell).toHaveAttribute("aria-label", "Notifications, 1 unread");
+    tmux("set-option", "-t", `=${names[1]}:`, "@workitem_waiting", "1");
+    await expect(bell).toHaveAttribute("aria-label", "Notifications, 2 unread");
+    await bell.click();
+    await expect(page.locator(".notification-inbox .notification")).toHaveCount(2);
+    await expect(bell).toHaveAttribute("aria-label", "Notifications");
+    await expect(page.locator(".notification-inbox .notification")).toHaveCount(2);
+  } finally {
+    for (const name of names) tmux("kill-session", "-t", `=${name}`);
+  }
 });
 
 test("a chat session shows the conversation, takes messages, answers permissions and stops", async ({ page }) => {
