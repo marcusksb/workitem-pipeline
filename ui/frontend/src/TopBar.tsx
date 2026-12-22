@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { boardLabel, boardOfWorkspace, repoName } from "./boardState";
@@ -7,6 +7,7 @@ import { IconMoon, IconPlus, IconSearch, IconSettings, IconSun } from "./icons";
 import { useTheme } from "./theme";
 import { Pipelines, Workspace } from "./types";
 import { NewWorkitemDialog } from "./Workspaces";
+import { NotificationBell } from "./NotificationBell";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -36,10 +37,16 @@ type Props = {
   onBoardDeleted: () => void;
   /** The main area, where the New workitem dialog floats. */
   container?: HTMLElement | null;
+  /** Unread entries of the notification inbox, counted on the bell. */
+  unread: number;
+  inboxOpen: boolean;
+  onInboxOpen: (open: boolean) => void;
+  /** The inbox panel, shown under the bell. */
+  inbox: ReactNode;
 };
 
-/** The bar above the board: which board and repo, Search, Board or List, New workitem, Board settings, and the light/dark toggle. */
-export function TopBar({ workspace, pipelines, board, activeItems, view, onView, onSearch, error, creating, onCreating, onCreated, boardItems, onBoardChanged, onBoardDeleted, container }: Props) {
+/** The bar above the board: which board and repo, Search, Board or List, New workitem, Board settings, the notification bell and the light/dark toggle. */
+export function TopBar({ workspace, pipelines, board, activeItems, view, onView, onSearch, error, creating, onCreating, onCreated, boardItems, onBoardChanged, onBoardDeleted, container, unread, inboxOpen, onInboxOpen, inbox }: Props) {
   const [editing, setEditing] = useState(false);
   const theme = useTheme();
   const themeLabel = theme.dark ? "Switch to light mode" : "Switch to dark mode";
@@ -94,6 +101,9 @@ export function TopBar({ workspace, pipelines, board, activeItems, view, onView,
           <IconSettings />
         </Button>
       )}
+      <NotificationBell unread={unread} open={inboxOpen} onOpenChange={onInboxOpen}>
+        {inbox}
+      </NotificationBell>
       <Button variant="secondary" className="size-[30px] p-0 text-muted-foreground" aria-label={themeLabel} title={themeLabel} onClick={theme.toggle}>
         {theme.dark ? <IconSun /> : <IconMoon />}
       </Button>
