@@ -1,8 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { agentLine, alertsFor, blockedNotification, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, showsBlockedBar, waitsForNextMessage, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
+import { defaultTab, agentLine, alertsFor, blockedNotification, cardChildren, orderFor, blockedByBoard, boardColors, itemsByBoard, activeItemsSections, blockedKey, boardNames, parseBoards, parseWorkspaces, pickBoard, byStage, columnsFor, isBlocked, showsBlockedBar, waitsForNextMessage, issueDone, newlyMatching, readyToMerge, isWaiting, issueCategory, newlyBlocked, waitingFor, pauseState, stageProblems, boardProblems, splitProblem, boardLabel, openDependencies, repoName, highlight, searchActions, searchItems, shownBoard, frontmatterFields, stripFrontmatter, toggleTask, treeOrder, UNKNOWN_STAGE } from "./boardState";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
+
+describe("defaultTab", () => {
+  const gate = { label: "Approve", approve_to: "in_development", reject_to: "analyze" };
+  const blocked = { agent_status: "blocked: children" };
+
+  it("opens an item at a gate on the brief, over a session and over blocked children", () => {
+    expect(defaultTab(item({ gate }), 0)).toBe("brief");
+    expect(defaultTab(item({ gate, session: true }), 0)).toBe("brief");
+    expect(defaultTab(item({ gate, ...blocked }), 1)).toBe("brief");
+  });
+
+  it("outside a gate opens a blocked parent without a session on its blocked children, else the agent", () => {
+    expect(defaultTab(item(blocked), 1)).toBe("children");
+    expect(defaultTab(item({ ...blocked, session: true }), 1)).toBe("agent");
+    expect(defaultTab(item({}), 0)).toBe("agent");
+  });
+});
 
 describe("newlyBlocked", () => {
   it("returns blocked items not seen with the same reason, ignoring unblocked ones", () => {

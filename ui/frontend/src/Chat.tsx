@@ -20,6 +20,12 @@ const drafts = new Map<string, string>();
 type Queued = { text: string; conversation?: string; failed?: boolean };
 const queues = new Map<string, Queued>();
 
+/** Whether a queued message still waits to go out; only an open chat sends it. */
+export const hasQueued = (target: ChatTarget) => {
+  const queued = queues.get(JSON.stringify(target));
+  return queued !== undefined && !queued.failed;
+};
+
 /** What a typed text sends: `!cmd` is a request to run it. */
 const outgoing = (text: string) => {
   const command = typedCommand(text);

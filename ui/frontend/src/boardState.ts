@@ -3,6 +3,13 @@ import type { Tab } from "./url";
 
 export const isBlocked = (item: Item) => item.agent_status.startsWith("blocked");
 
+/**
+ * The detail panel's tab when the URL names none. An item at a gate waits for a human to read its brief (decision 125).
+ * A blocked parent without a session is most likely held up by its children (the features board's watcher blocks it for them).
+ */
+export const defaultTab = (item: Item, blockedChildren: number): Tab =>
+  item.gate ? "brief" : !item.session && isBlocked(item) && blockedChildren > 0 ? "children" : "agent";
+
 /** The status a chat session gets at each turn end (`chat.rs::WAITING_FOR_INPUT` and `workitem-notify --turn-end`, decision 113); change all three together. */
 const WAITING_FOR_INPUT = "blocked: waiting for input";
 
