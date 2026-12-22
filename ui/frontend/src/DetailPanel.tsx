@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { api, itemTerminal } from "./api";
 import { AgentStatus } from "./AgentStatus";
-import { boardLabel, boardOfWorkspace, isBlocked, KIND_ICONS, openDependencies, shownBoard, showsBlockedBar, stageLabel, stageTitle, stripFrontmatter } from "./boardState";
+import { boardLabel, boardOfWorkspace, defaultTab, isBlocked, KIND_ICONS, openDependencies, shownBoard, showsBlockedBar, stageLabel, stageTitle, stripFrontmatter } from "./boardState";
 import { Gate, Item, Pipelines } from "./types";
 import { AgentActions } from "./AgentActions";
 import { BriefEditor } from "./BriefEditor";
@@ -161,8 +161,8 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const children = family.filter((i) => i.parent === item.dir);
   const blockedChildren = children.filter(isBlocked).length;
   const waitsOn = openDependencies(live, items, pipelines).length;
-  /** A blocked parent without a session is most likely held up by its children (the features board's watcher blocks it for them). */
-  const tab = routeTab ?? (!live.session && isBlocked(live) && blockedChildren > 0 ? "children" : "agent");
+  /** An open brief edit holds its tab: the editor's text is lost when it unmounts, and the stage can change under it. */
+  const tab = routeTab ?? (editing !== undefined ? "brief" : defaultTab(live, blockedChildren));
   const kindIcon = KIND_ICONS[live.kind.trim().toLowerCase()];
   const path = itemTerminal(item.workspace, item.dir);
   const edit = () => {

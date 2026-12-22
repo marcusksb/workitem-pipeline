@@ -169,10 +169,8 @@ test("approve at the gate from the gate bar", async ({ page }) => {
 
   // Approving moves the item on, to the stage the gate names.
   await gateColumn.getByText("Approve me").click();
-  // The Agent tab opens first: without a session, the tab row and the start box offer to start one.
-  await expect(page.locator(".detail").getByRole("button", { name: "Start agent session", exact: true })).toHaveCount(2);
-  await expect(page.locator(".detail").getByRole("button", { name: "Discuss brief" })).toHaveCount(1);
-  await page.getByRole("tab", { name: "Brief", exact: true }).click();
+  // An item at a gate opens on its brief.
+  await expect(page.getByRole("tab", { name: "Brief", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".detail").getByRole("button", { name: "Discuss brief" })).toHaveCount(2);
   await page.locator(".detail").getByRole("button", { name: "Approve", exact: true }).click();
   await expect(page.locator(".column", { hasText: "in development" })).toContainText("Approve me");
@@ -183,7 +181,7 @@ test("the Agent tab comes first and an item without a session offers a message t
   await page.goto(base);
   await expect(page.locator(".board")).toContainText("Brief waiting");
   // Without a tab in the URL, the Agent tab is open, with the start box focused.
-  await page.goto(`${base.split("#")[0]}#demo/T-2-gate`);
+  await page.goto(`${base.split("#")[0]}#demo/T-5-tasks`);
   await expect(page.locator(".detail").getByRole("tab").first()).toHaveText("Agent");
   await expect(page.getByRole("tab", { name: "Agent" })).toHaveAttribute("aria-selected", "true");
   // The tab row has an icon of the same name, so the composer is addressed by its form.
@@ -194,6 +192,22 @@ test("the Agent tab comes first and an item without a session offers a message t
   await expect(send).toBeDisabled();
   await box.fill("do the X thing");
   await expect(send).toBeEnabled();
+});
+
+test("an open brief edit keeps its tab when the item leaves the gate", async ({ page }) => {
+  const file = join(ws, "T-3-approve/workitem.md");
+  const original = readFileSync(file, "utf8");
+  writeFileSync(file, original.replace(/^stage: .*$/m, "stage: ready_for_development"));
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  await page.goto(`${base.split("#")[0]}#demo/T-3-approve`);
+  const detail = page.locator(".detail");
+  await detail.getByRole("button", { name: "Edit", exact: true }).click();
+  await detail.getByRole("textbox").fill("# Unsaved edit");
+  writeFileSync(file, original.replace(/^stage: .*$/m, "stage: in_development"));
+  await expect(detail.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await expect(detail.getByRole("textbox")).toHaveValue("# Unsaved edit");
+  writeFileSync(file, original);
 });
 
 test("deep links and history navigate items and tabs", async ({ page }) => {
