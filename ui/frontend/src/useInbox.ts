@@ -3,7 +3,7 @@ import { INBOX_KEY, InboxEntry, InboxEvent, addEntries, baseTitle, inboxEvents, 
 import { AgentSession, Item, Pipelines } from "./types";
 
 /**
- * The notification inbox (decision 123): its entries in localStorage, shared by every open tab through the `storage` event, fed by each
+ * The notification inbox (decision 124): its entries in localStorage, shared by every open tab through the `storage` event, fed by each
  * poll (`inboxEvents`) and by `add` (a create session that starts waiting). Opening it marks everything read; what was unread then (or
  * arrives while it is open) stays in `highlight` until it closes. The tab title carries the unread count.
  * Without working storage the entries live in memory: a failed read keeps them, and after a failed write (quota) storage holds less than

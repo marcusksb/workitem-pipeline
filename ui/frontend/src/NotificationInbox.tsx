@@ -37,7 +37,7 @@ type Props = {
 };
 
 /**
- * The panel under the bell: every notification, newest first, in one list for all workspaces (decision 123). A click opens the row's item,
+ * The panel under the bell: every notification, newest first, in one list for all workspaces (decision 124). A click opens the row's item,
  * or a create session's terminal, and closes the panel.
  */
 export function NotificationInbox({ entries, highlight, items, onOpen, onClose }: Props) {

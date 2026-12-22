@@ -2,7 +2,7 @@ import { activityEvents } from "./activity";
 import { issueDone, itemKey, newlyMatching, readyToMerge } from "./boardState";
 import { Item, Pipelines } from "./types";
 
-/** What a row of the inbox is about: every sound of `useAlerts` and `ActivityToasts` has one (decision 123). */
+/** What a row of the inbox is about: every sound of `useAlerts` and `ActivityToasts` has one (decision 124). */
 export type InboxKind = "blocked" | "waiting" | "ready" | "approved" | "done" | "issue_done";
 
 /**

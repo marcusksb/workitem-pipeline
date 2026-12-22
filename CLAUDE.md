@@ -8,7 +8,7 @@ Two parts live here: the workitem pipeline itself (Claude skills plus one Python
 
 Pipeline:
 - `./install.sh` symlinks every `skills/*` folder into `~/.claude/skills` (a real folder is moved to `backup/` first); `./uninstall.sh` reverts it.
-- `python3 -m unittest test_workitem_move` tests `skills/workitem-pipeline/bin/workitem-move`; `test_workitem_issue` tests `bin/workitem-issue` and the tracker module; `test_workitem_pr` tests `bin/workitem-pr` and the PR host module. Single test: `python3 -m unittest test_workitem_move.WorkitemMoveTest.<name>`.
+- `python3 -m unittest test_workitem_move` tests `skills/workitem-pipeline/bin/workitem-move`; `test_workitem_issue` tests `bin/workitem-issue` and the tracker module; `test_workitem_pr` tests `bin/workitem-pr` and the PR host module. `test_request_review` tests the `request-review` watcher. Single test: `python3 -m unittest test_workitem_move.WorkitemMoveTest.<name>`.
 - `skills/workitem-pipeline/bin/workitem-migrate --to-workspace <name> --board <board> <repo>` moves a repo's `.workitems` (or `.claude/workitems`) into a workspace.
 
 UI (run from `ui/`):

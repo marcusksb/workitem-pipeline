@@ -13,7 +13,7 @@ type Props = {
 
 /**
  * The top bar's bell: a badge counts the unread entries, and a click opens the inbox as a panel anchored under it, right-aligned
- * (decision 123). A click outside, Esc or a second click on the bell closes it.
+ * (decision 124). A click outside, Esc or a second click on the bell closes it.
  */
 export function NotificationBell({ unread, open, onOpenChange, children }: Props) {
   const label = unread > 0 ? `Notifications, ${unread} unread` : "Notifications";
