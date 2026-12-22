@@ -210,6 +210,23 @@ test("an open brief edit keeps its tab when the item leaves the gate", async ({ 
   writeFileSync(file, original);
 });
 
+test("text typed on the Agent tab keeps it when the item reaches the gate", async ({ page }) => {
+  const file = join(ws, "T-3-approve/workitem.md");
+  const original = readFileSync(file, "utf8");
+  writeFileSync(file, original.replace(/^stage: .*$/m, "stage: analyze"));
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  await page.goto(`${base.split("#")[0]}#demo/T-3-approve`);
+  const detail = page.locator(".detail");
+  const box = detail.getByPlaceholder("Message the agent to start a session…");
+  await expect(detail.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await box.pressSequentially("Look at the logs");
+  writeFileSync(file, original.replace(/^stage: .*$/m, "stage: ready_for_development"));
+  await expect(detail.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await expect(box).toHaveValue("Look at the logs");
+  writeFileSync(file, original);
+});
+
 test("deep links and history navigate items and tabs", async ({ page }) => {
   await page.goto(base);
   await page.locator(".board").getByText("Demo blocked item").click();

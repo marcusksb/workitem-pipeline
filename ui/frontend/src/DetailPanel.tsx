@@ -149,6 +149,8 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const runner = useRun(() => void reload());
   /** The body the editor started from; set while the brief is being edited. */
   const [editing, setEditing] = useState<string>();
+  /** Set once the human typed or pasted on the Agent tab. */
+  const [typed, setTyped] = useState(false);
   /** False once the panel is gone; App keys it per item, so switching items unmounts it. */
   const mounted = useRef(true);
   useEffect(() => {
@@ -161,8 +163,8 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const children = family.filter((i) => i.parent === item.dir);
   const blockedChildren = children.filter(isBlocked).length;
   const waitsOn = openDependencies(live, items, pipelines).length;
-  /** An open brief edit holds its tab: the editor's text is lost when it unmounts, and the stage can change under it. */
-  const tab = routeTab ?? (editing !== undefined ? "brief" : defaultTab(live, blockedChildren));
+  /** An open brief edit, or typing on the Agent tab, holds its tab: unmounting it loses the text (or a queued message's send), and the stage can change under it. */
+  const tab = routeTab ?? (editing !== undefined ? "brief" : typed ? "agent" : defaultTab(live, blockedChildren));
   const kindIcon = KIND_ICONS[live.kind.trim().toLowerCase()];
   const path = itemTerminal(item.workspace, item.dir);
   const edit = () => {
@@ -358,7 +360,14 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
               <Children items={children} onSelect={onSelect} onDone={() => void reload()} />
             </TabsContent>
           )}
-          <TabsContent value="agent" className="flex min-h-0 flex-col pb-4">
+          {/* Keys are captured, because xterm stops them. Input (dictation) must not be: a render before the text box's onChange resets its text. */}
+          <TabsContent
+            value="agent"
+            className="flex min-h-0 flex-col pb-4"
+            onKeyDownCapture={() => setTyped(true)}
+            onInput={() => setTyped(true)}
+            onPaste={() => setTyped(true)}
+          >
             <AgentActions item={live} onDone={() => void reload()} />
             {live.session && (live.chat ? <Chat key={path} target={{ workspace: live.workspace, item: live.dir }} /> : <Terminal path={path} />)}
           </TabsContent>
