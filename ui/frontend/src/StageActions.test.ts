@@ -7,8 +7,8 @@ import { item } from "./testFixtures";
 
 type Props = { children?: unknown; onClick?: () => void; disabled?: boolean };
 
-/** The buttons the bar renders, as elements: one per action, then the message and error spans. */
-const buttons = (bar: ReactElement) => ((bar.props as Props).children as unknown[])[0] as ReactElement<Props>[];
+/** The buttons the bar renders, as elements: one per action, in the row that comes before the message and error. */
+const buttons = (bar: ReactElement) => ((bar.props as Props).children as ReactElement<Props>[])[0].props.children as ReactElement<Props>[];
 
 describe("stage actions", () => {
   const actions = [

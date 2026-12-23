@@ -1,7 +1,9 @@
 import { api } from "./api";
 import { Item, StageAction } from "./types";
 import { useRun } from "./useRun";
+import { ErrorText, scrollRow } from "./parts";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 type Runner = Pick<ReturnType<typeof useRun>, "busy" | "message" | "error" | "run">;
 
@@ -12,32 +14,36 @@ const sessionBlock = (item: Item, action: StageAction) =>
 /** The buttons of `item.actions`, with what the last one reported. `onSession` follows a skill action into its session. */
 export function StageActionBar({ item, runner: { busy, message, error, run }, onSession }: { item: Item; runner: Runner; onSession: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 text-[15px]">
-      {item.actions.map((action) => {
-        const blocked = sessionBlock(item, action);
-        return (
-          <Button
-            key={action.id}
-            variant="primary"
-            disabled={busy || blocked !== undefined}
-            title={blocked}
-            onClick={() =>
-              run(
-                action.label,
-                async () => {
-                  if (await api.runAction(item, action.id)) onSession();
-                },
-                action.confirm ?? undefined,
-              )
-            }
-          >
-            {action.label}
-          </Button>
-        );
-      })}
-      {message && <span>{message}</span>}
-      {error && <span className="text-destructive">{error}</span>}
-    </div>
+    <>
+      {item.actions.length > 0 && (
+        <div className={cn(scrollRow, "min-w-0 items-center gap-2 text-[15px]")}>
+          {item.actions.map((action) => {
+            const blocked = sessionBlock(item, action);
+            return (
+              <Button
+                key={action.id}
+                variant="primary"
+                disabled={busy || blocked !== undefined}
+                title={blocked}
+                onClick={() =>
+                  run(
+                    action.label,
+                    async () => {
+                      if (await api.runAction(item, action.id)) onSession();
+                    },
+                    action.confirm ?? undefined,
+                  )
+                }
+              >
+                {action.label}
+              </Button>
+            );
+          })}
+        </div>
+      )}
+      {message && <p className="text-[15px] [overflow-wrap:anywhere]">{message}</p>}
+      {error && <ErrorText className="[overflow-wrap:anywhere]">{error}</ErrorText>}
+    </>
   );
 }
 
