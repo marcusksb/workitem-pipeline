@@ -55,29 +55,41 @@ export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, vi
 
   const pressed = useRef(false);
   useEffect(() => {
-    const down = () => void (pressed.current = true);
+    const down = (e: PointerEvent) => {
+      if (e.button === 0) pressed.current = true;
+    };
     const up = () => void (pressed.current = false);
+    // A native menu (`<select>`, ctrl-click) can swallow the pointerup; the next move without a button ends the press.
+    const move = (e: PointerEvent) => {
+      if (e.buttons === 0) pressed.current = false;
+    };
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("pointerup", up, true);
     window.addEventListener("pointercancel", up, true);
+    window.addEventListener("pointermove", move, true);
     return () => {
       window.removeEventListener("pointerdown", down, true);
       window.removeEventListener("pointerup", up, true);
       window.removeEventListener("pointercancel", up, true);
+      window.removeEventListener("pointermove", move, true);
     };
   }, []);
 
   // Returning to the page by a click focuses it before the press: wait until the press is over, or the toast changes under the pointer and
-  // the click lands on another line or on the board.
+  // the click lands on another line or on the board. That click may open another item, so the viewed ones wait here.
+  const [viewed, setViewed] = useState<string[]>([]);
   useEffect(() => {
-    if (!viewedKey) return;
+    if (viewedKey) setViewed((keys) => [...keys, viewedKey]);
+  }, [viewedKey]);
+  useEffect(() => {
+    if (viewed.length === 0) return;
     const timer = setInterval(() => {
       if (pressed.current) return;
-      clearInterval(timer);
-      setToasts((shown) => dismissBlocked(shown, viewedKey, SHOWN));
+      setToasts((shown) => viewed.reduce((toasts, key) => dismissBlocked(toasts, key, SHOWN), shown));
+      setViewed((keys) => keys.filter((key) => !viewed.includes(key)));
     }, 200);
     return () => clearInterval(timer);
-  }, [viewedKey]);
+  }, [viewed]);
 
   const [creates, setCreates] = useState<CreateToast[]>([]);
   const createsRef = useRef<CreateToast[]>([]);

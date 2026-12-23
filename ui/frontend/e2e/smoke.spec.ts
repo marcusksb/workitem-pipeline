@@ -1094,6 +1094,54 @@ test("returning by a press on the toast keeps it still until the press ends", as
   setStatus("T-3-approve", "ok");
 });
 
+test("returning by a click that opens another item still drops the viewed item's toast", async ({ page }) => {
+  await stubFocus(page);
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  await page.goto(`${base.split("#")[0]}#demo/T-3-approve`);
+  await expect(page.locator(".detail")).toContainText("Approve me");
+  await setAway(page, true);
+  setStatus("T-3-approve", "blocked: which bucket?");
+  const toast = page.locator(".toast", { hasText: "Approve me" });
+  await expect(toast).toContainText("Blocked: which bucket?");
+
+  await page.locator(".board").getByText("Demo blocked item").hover();
+  await page.mouse.down();
+  await setAway(page, false);
+  await expect(page.locator(".notification-bell")).toHaveAttribute("aria-label", "Notifications");
+  await page.mouse.up();
+  await expect(page.locator(".detail")).toContainText("Demo blocked item");
+  await expect(toast).toHaveCount(0);
+  setStatus("T-3-approve", "ok");
+});
+
+test("a press whose release never arrives does not keep a viewed item's toast", async ({ page }) => {
+  await stubFocus(page);
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  await page.goto(`${base.split("#")[0]}#demo/T-3-approve`);
+  await expect(page.locator(".detail")).toContainText("Approve me");
+  await setAway(page, true);
+  setStatus("T-3-approve", "blocked: which queue?");
+  const toast = page.locator(".toast", { hasText: "Approve me" });
+  await expect(toast).toContainText("Blocked: which queue?");
+
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointerdown", { button: 2, buttons: 2 })));
+  await setAway(page, false);
+  await expect(toast).toHaveCount(0);
+
+  await setAway(page, true);
+  setStatus("T-3-approve", "blocked: which topic?");
+  await expect(toast).toContainText("Blocked: which topic?");
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointerdown", { button: 0, buttons: 1 })));
+  await setAway(page, false);
+  await page.waitForTimeout(600);
+  await expect(toast).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointermove", { buttons: 0 })));
+  await expect(toast).toHaveCount(0);
+  setStatus("T-3-approve", "ok");
+});
+
 test("toasts stay clear of the open detail panel", async ({ page }) => {
   await page.goto(base);
   await expect(page.locator(".board")).toContainText("Task list");

@@ -60,6 +60,12 @@ describe("addEntries", () => {
     expect(unreadCount(addEntries(read, [blocked("a")], READ_DEDUPE_MS))).toBe(1);
   });
 
+  it("holds back a read block another tab recorded for the whole window, as this tab may poll late", () => {
+    const read = markBlockedRead(addEntries([], [blocked("a")], 0, "other"), "app/x");
+    expect(addEntries(read, [blocked("a")], DEDUPE_MS - 1, "this")).toBe(read);
+    expect(unreadCount(addEntries(read, [blocked("a")], DEDUPE_MS, "this"))).toBe(1);
+  });
+
   it("keeps the newest CAP entries", () => {
     let entries = addEntries([], [blocked("first")], 0);
     for (let i = 0; i < CAP; i++) entries = addEntries(entries, [blocked(String(i))], 1);
