@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { INBOX_KEY, InboxEntry, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, saveInbox, unreadCount } from "./notifications";
+import { INBOX_KEY, InboxEntry, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, markBlockedRead, saveInbox, unreadCount } from "./notifications";
 import { AgentSession, Item, Pipelines } from "./types";
 
 /**
  * The notification inbox (decision 124): its entries in localStorage, shared by every open tab through the `storage` event, fed by each
  * poll (`inboxEvents`) and by `add` (a create session that starts waiting). Opening it marks everything read; what was unread then (or
- * arrives while it is open) stays in `highlight` until it closes. The tab title carries the unread count.
+ * arrives while it is open) stays in `highlight` until it closes. Viewing an item
+ * (`viewedKey`) marks its blocked rows read. The tab title carries the unread count.
  * Without working storage the entries live in memory: a failed read keeps them, and after a failed write (quota) storage holds less than
  * memory, so memory is read and other tabs' writes are ignored until a write succeeds again.
  */
-export function useInbox(items: Item[] | undefined, pipelines: Pipelines | undefined) {
+export function useInbox(items: Item[] | undefined, pipelines: Pipelines | undefined, viewedKey: string | undefined) {
   const [entries, setEntries] = useState(() => loadInbox() ?? []);
   const latest = useRef(entries);
   const unsaved = useRef(false);
@@ -60,6 +61,11 @@ export function useInbox(items: Item[] | undefined, pipelines: Pipelines | undef
     setHighlight((shown) => new Set([...shown, ...fresh]));
     update(markAllRead);
   }, [opened, unread, entries, update]);
+
+  // After the effect above, so rows arriving while the inbox is open are still highlighted.
+  useEffect(() => {
+    if (viewedKey && markBlockedRead(entries, viewedKey) !== entries) update((list) => markBlockedRead(list, viewedKey));
+  }, [viewedKey, entries, update]);
 
   useEffect(() => {
     const base = baseTitle(document.title);

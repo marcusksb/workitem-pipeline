@@ -987,6 +987,63 @@ test("a newly blocked item gets a toast that stays until it is dismissed", async
   await expect(toast).toHaveCount(0);
 });
 
+const setStatus = (dir: string, status: string) => {
+  const file = join(ws, dir, "workitem.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^agent_status: .*$/m, `agent_status: ${status}`));
+};
+
+test("opening a blocked item drops its toast and marks its inbox row read", async ({ page }) => {
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  setStatus("T-3-approve", "blocked: which region?");
+  const toast = page.locator(".toast", { hasText: "Approve me" });
+  const bell = page.locator(".notification-bell");
+  await expect(toast).toContainText("Blocked: which region?");
+  await expect(bell).toHaveAttribute("aria-label", "Notifications, 1 unread");
+
+  await page.locator(".board").getByText("Approve me").click();
+  await expect(toast).toHaveCount(0);
+  await expect(bell).toHaveAttribute("aria-label", "Notifications");
+  await bell.click();
+  await expect(page.locator(".notification-inbox .notification", { hasText: "which region?" })).toHaveCount(1);
+  setStatus("T-3-approve", "ok");
+});
+
+test("returning to the page with a blocked item open drops its toast and closes its browser notification", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { away: boolean; closedNotes: string[] };
+    w.away = false;
+    w.closedNotes = [];
+    document.hasFocus = () => !w.away;
+    // A plain function: Playwright compiles class fields to helpers the page does not have.
+    const stub = function (title: string) {
+      return { close: () => w.closedNotes.push(title) };
+    };
+    window.Notification = Object.assign(stub, { permission: "granted" }) as unknown as typeof Notification;
+  });
+  const focus = (away: boolean) =>
+    page.evaluate((away) => {
+      (window as unknown as { away: boolean }).away = away;
+      window.dispatchEvent(new Event(away ? "blur" : "focus"));
+    }, away);
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Approve me");
+  await page.goto(`${base.split("#")[0]}#demo/T-3-approve`);
+  await expect(page.locator(".detail")).toContainText("Approve me");
+  await focus(true);
+  setStatus("T-3-approve", "blocked: which zone?");
+  const toast = page.locator(".toast", { hasText: "Approve me" });
+  const bell = page.locator(".notification-bell");
+  await expect(toast).toContainText("Blocked: which zone?");
+  await expect(bell).toHaveAttribute("aria-label", "Notifications, 1 unread");
+
+  await focus(false);
+  await expect(toast).toHaveCount(0);
+  await expect(bell).toHaveAttribute("aria-label", "Notifications");
+  expect(await page.evaluate(() => (window as unknown as { closedNotes: string[] }).closedNotes.length)).toBe(1);
+  setStatus("T-3-approve", "ok");
+});
+
 test("toasts stay clear of the open detail panel", async ({ page }) => {
   await page.goto(base);
   await expect(page.locator(".board")).toContainText("Task list");

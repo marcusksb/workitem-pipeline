@@ -16,6 +16,7 @@ import { Terminal } from "./Terminal";
 import { TopBar, View } from "./TopBar";
 import { useAlerts } from "./useAlerts";
 import { useInbox } from "./useInbox";
+import { useViewedKey } from "./useViewedKey";
 import { NotificationInbox } from "./NotificationInbox";
 import { usePolling } from "./usePolling";
 import { Item, Plan } from "./types";
@@ -229,8 +230,9 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
     navigate({ workspace: item.workspace, board: sameView ? route.board : board, activeItems: activeItems && inWorkspace ? true : undefined, item: { workspace: item.workspace, dir: item.dir }, tab });
   };
   const openKey = selected ? itemKey(selected) : undefined;
-  useAlerts(items, open, openKey);
-  const inbox = useInbox(items, pipelines);
+  const viewedKey = useViewedKey(openKey);
+  useAlerts(items, open, openKey, viewedKey);
+  const inbox = useInbox(items, pipelines, viewedKey);
   /** The workitems made from a plan that still exist. */
   const planWorkitems = (plan: Plan) => (items ?? []).filter((i) => i.workspace === plan.workspace && plan.workitems.includes(i.dir));
   const openFound = (item: Item) => {
@@ -344,7 +346,7 @@ function Main({ onUnauthorized }: { onUnauthorized: () => void }) {
               />
             </Leaving>
           )}
-          <ActivityToasts items={items} sessions={sessions} pipelines={pipelines} onOpen={open} openKey={openKey} onWaiting={inbox.addWaiting} />
+          <ActivityToasts items={items} sessions={sessions} pipelines={pipelines} onOpen={open} openKey={openKey} viewedKey={viewedKey} onWaiting={inbox.addWaiting} />
           {creatingPlan && inView.length > 0 && (
             <PlanComposer
               workspaces={inView}

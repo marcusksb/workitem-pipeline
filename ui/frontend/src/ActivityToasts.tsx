@@ -4,6 +4,7 @@ import { ActivityEvent, ActivityKind, activityEvents } from "./activity";
 import { agentTerminal, api } from "./api";
 import { alertsFor } from "./boardState";
 import { CreateToast, killsOnClose, nextCreateToasts, startedWaiting } from "./createToasts";
+import { dismissBlocked, Toast } from "./dismissBlocked";
 import { QUIPS, quipFor } from "./quips";
 import { AgentSession, Item, Pipelines } from "./types";
 import { beep } from "./useAlerts";
@@ -13,8 +14,6 @@ const SHOWN = 4;
 /** A poll with more events than this becomes one summary toast. */
 const BURST = 4;
 
-type Toast = { id: number; events: ActivityEvent[]; quip: string; sticky: boolean; leaving: boolean };
-
 const tone = (kind: ActivityKind) => (kind === "blocked" ? "tone-bad" : "tone-good");
 
 const sessionKey = (session: AgentSession) => `${session.workspace}/${session.name}`;
@@ -22,11 +21,11 @@ const sessionKey = (session: AgentSession) => `${session.workspace}/${session.na
 /**
  * A toast for each item done, PR approved or item newly blocked between two polls (see `activityEvents`), bottom left of the board, clear of the detail panel,
  * newest on top, with confetti when an item is done. Toasts leave when their countdown bar runs out (paused while hovered); blocked ones stay. Clicking one calls `onOpen`.
- * The item open in the detail panel (`openKey`) gets no blocked toast while the page has focus.
+ * The item open in the detail panel (`openKey`) gets no blocked toast while the page has focus, and viewing an item (`viewedKey`) drops the one it has.
  * Above them, outside the "+N more" count, one toast per `wi-new-*` create session (decision 75, see `nextCreateToasts`); × on the toast of a dead one kills it (`killsOnClose`).
  * `onWaiting` gets each create session that starts waiting for an answer, as it beeps, for the notification inbox; not on the first sessions poll (`startedWaiting`).
  */
-export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, onWaiting }: { items: Item[] | undefined; sessions: AgentSession[] | undefined; pipelines: Pipelines | undefined; onOpen: (item: Item) => void; openKey: string | undefined; onWaiting: (session: AgentSession) => void }) {
+export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, viewedKey, onWaiting }: { items: Item[] | undefined; sessions: AgentSession[] | undefined; pipelines: Pipelines | undefined; onOpen: (item: Item) => void; openKey: string | undefined; viewedKey: string | undefined; onWaiting: (session: AgentSession) => void }) {
   const before = useRef<Item[]>(undefined);
   const nextId = useRef(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -53,6 +52,10 @@ export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, on
     }));
     setToasts((shown) => [...shown, ...fresh]);
   }, [items, pipelines]);
+
+  useEffect(() => {
+    if (viewedKey) setToasts((shown) => dismissBlocked(shown, viewedKey, SHOWN));
+  }, [viewedKey]);
 
   const [creates, setCreates] = useState<CreateToast[]>([]);
   const createsRef = useRef<CreateToast[]>([]);

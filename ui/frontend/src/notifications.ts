@@ -39,6 +39,12 @@ export function addEntries(entries: InboxEntry[], fresh: InboxEvent[], now: numb
 
 export const markAllRead = (entries: InboxEntry[]): InboxEntry[] => (entries.some((e) => !e.read) ? entries.map((e) => (e.read ? e : { ...e, read: true })) : entries);
 
+/** The blocked rows of the item `key` (an `itemKey`) marked read: it was viewed. They stay in the history. */
+export function markBlockedRead(entries: InboxEntry[], key: string): InboxEntry[] {
+  const seen = (e: InboxEntry) => !e.read && e.kind === "blocked" && `${e.workspace}/${e.dir}` === key;
+  return entries.some(seen) ? entries.map((e) => (seen(e) ? { ...e, read: true } : e)) : entries;
+}
+
 export const unreadCount = (entries: InboxEntry[]) => entries.filter((e) => !e.read).length;
 
 const KINDS: InboxKind[] = ["blocked", "waiting", "ready", "approved", "done", "issue_done"];

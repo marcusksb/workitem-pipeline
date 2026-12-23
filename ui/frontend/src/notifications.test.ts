@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAP, DEDUPE_MS, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, parseInbox, saveInbox, timeAgo, unreadCount } from "./notifications";
+import { CAP, DEDUPE_MS, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, markBlockedRead, parseInbox, saveInbox, timeAgo, unreadCount } from "./notifications";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -109,4 +109,20 @@ describe("timeAgo", () => {
     expect(timeAgo(0, 2 * 3_600_000)).toBe("2 h ago");
     expect(timeAgo(0, 5 * 86_400_000)).toBe("5 d ago");
   });
+});
+
+it("viewing an item marks only its blocked rows read and keeps them", () => {
+  const rows = addEntries(
+    [],
+    [
+      { kind: "blocked", workspace: "w", dir: "a", title: "A", text: "Blocked: x" },
+      { kind: "done", workspace: "w", dir: "a", title: "A", text: "Done" },
+      { kind: "blocked", workspace: "w", dir: "b", title: "B", text: "Blocked: y" },
+    ],
+    0,
+  );
+  const next = markBlockedRead(rows, "w/a");
+  expect(next).toHaveLength(3);
+  expect(next.filter((e) => e.read).map((e) => `${e.kind} ${e.dir}`)).toEqual(["blocked a"]);
+  expect(markBlockedRead(next, "w/a")).toBe(next);
 });
