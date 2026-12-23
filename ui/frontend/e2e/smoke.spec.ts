@@ -1256,3 +1256,44 @@ test("options picked in a question card keep the Agent tab when the item reaches
   await expect(page.locator(".detail").getByRole("button", { name: "Approve", exact: true })).toBeVisible();
   await expect(blue).toHaveAttribute("aria-pressed", "true");
 });
+
+test("the detail panel's header rows stay on one line and scroll sideways when narrow", async ({ page }) => {
+  const board = join(ws, "boards/research.json");
+  const original = readFileSync(board, "utf8");
+  const config = JSON.parse(original);
+  config.stages[0].actions = ["Sync branch", "Sync + auto-merge", "Request another review"].map((label) => ({ label, script: "pr-merge" }));
+  writeFileSync(board, JSON.stringify(config));
+  await page.setViewportSize({ width: 375, height: 800 });
+  // Its own item: earlier tests move the seeded ones on.
+  mkdirSync(join(ws, "T-12-narrow"), { recursive: true });
+  writeFileSync(
+    join(ws, "T-12-narrow/workitem.md"),
+    "---\ntitle: Narrow panel\ntype: feature\nstage: idea\nboard: research\nagent_status: ok\nissue: T-12\npr: https://github.com/demo/repo/pull/44\npr_state: open\n---\n\n# Narrow\n",
+  );
+  await page.goto(base);
+  await expect(page.locator(".board")).toContainText("Demo blocked item");
+  await page.goto(`${base.split("#")[0]}#demo/T-12-narrow/costs`);
+  const detail = page.locator(".detail");
+  await expect(detail.getByRole("button", { name: "Request another review" })).toBeVisible();
+
+  const rows = {
+    badges: detail.locator('[data-slot="badge"]').first().locator(".."),
+    actions: detail.getByRole("button", { name: "Sync branch" }).locator(".."),
+    tabs: detail.getByRole("tablist"),
+  };
+  for (const [name, row] of Object.entries(rows)) {
+    const size = await row.evaluate((el) => ({
+      lines: new Set([...el.children].map((child) => Math.round(child.getBoundingClientRect().top + child.getBoundingClientRect().height / 2))).size,
+      scrollsDown: el.scrollHeight > el.clientHeight,
+      scrollsSideways: el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === "auto",
+      wide: el.getBoundingClientRect().width > window.innerWidth,
+    }));
+    expect(size, name).toMatchObject({ lines: 1, scrollsDown: false, wide: false });
+    if (name !== "badges") expect(size.scrollsSideways, name).toBe(true);
+  }
+  // The tab the URL named is scrolled into the visible part of its row.
+  await expect(detail.getByRole("tab", { name: "Costs" })).toBeInViewport({ ratio: 1 });
+  // No row widens the panel.
+  expect(await detail.evaluate((el) => [el, ...el.querySelectorAll(":scope > div")].every((box) => box.scrollWidth <= box.clientWidth))).toBe(true);
+  writeFileSync(board, original);
+});

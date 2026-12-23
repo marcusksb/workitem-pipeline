@@ -18,7 +18,7 @@ import { FollowUps } from "./FollowUps";
 import { FollowUpsChip } from "./FollowUpsChip";
 import { Info } from "./Info";
 import { IssueBadge } from "./LinkBadges";
-import { ActionBar, ErrorText, Muted, prose, scroll, SidePanel } from "./parts";
+import { ActionBar, ErrorText, Muted, prose, scroll, scrollRow, SidePanel } from "./parts";
 import { STAGE_DOT } from "./tone";
 import { Tab } from "./url";
 import { Chat, hasQueued } from "./Chat";
@@ -119,7 +119,7 @@ function BlockedBar({ item, runner: { busy, run }, onStartAgent }: { item: Item;
 /** Stage, board (click to show it), issue and PR of the item, as the pills the card uses, then the agent status unless blocked, then `children`. */
 function Properties({ item, tab, pipelines, onBoard, children }: { item: Item; tab: Tab; pipelines: Pipelines | undefined; onBoard: (board: string) => void; children?: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5 *:max-w-full">
+    <div className={cn(scrollRow, "min-w-0 items-center gap-1.5 *:max-w-full")}>
       <Badge>
         <span className={cn("size-2 shrink-0 rounded-full", STAGE_DOT[item.stage] ?? "bg-muted-foreground")} aria-hidden="true" />
         <span className="truncate capitalize">{stageTitle(item, pipelines)}</span>
@@ -132,7 +132,7 @@ function Properties({ item, tab, pipelines, onBoard, children }: { item: Item; t
       </Badge>
       <IssueBadge item={item} />
       <PrStatus item={item} />
-      {!showsBlockedBar(item, tab) && <AgentStatus item={{ agent_status: item.agent_status, gate: null, approved: item.approved, review: item.review }} />}
+      {!showsBlockedBar(item, tab) && <AgentStatus item={{ agent_status: item.agent_status, gate: null, approved: item.approved, review: item.review }} className="[&>:last-child]:line-clamp-1" />}
       {children}
     </div>
   );
@@ -165,6 +165,17 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
   const waitsOn = openDependencies(live, items, pipelines).length;
   /** An open brief edit, or input on the Agent tab, holds its tab: unmounting it loses the input (or a queued message's send), and the stage can change under it. */
   const tab = routeTab ?? (editing !== undefined ? "brief" : holdsAgent ? "agent" : defaultTab(live, blockedChildren));
+  const tabList = useRef<HTMLDivElement>(null);
+  // Its row scrolls, so the open tab can be out of sight. Not `scrollIntoView`: the panel slides in
+  // from outside the window, and that would scroll the containers around it too.
+  useEffect(() => {
+    const list = tabList.current;
+    const active = list?.querySelector('[data-state="active"]');
+    if (!list || !active) return;
+    const row = list.getBoundingClientRect();
+    const { left, right } = active.getBoundingClientRect();
+    list.scrollLeft += Math.min(0, left - row.left) || Math.max(0, right - row.right);
+  }, [tab]);
   /** Not when the URL names the tab: it stays anyway, and going back to a URL without one shows the default again. */
   const holdAgent = () => {
     if (!routeTab) setHoldsAgent(true);
@@ -223,7 +234,7 @@ export function DetailPanel({ item, items, pipelines, onSelect, tab: routeTab, o
         </div>
         <Tabs value={tab} activationMode="manual" onValueChange={(value) => onTab(value as Tab)} className="min-h-[420px] flex-1 gap-3">
           <div className="flex items-end gap-2 border-b border-border">
-            <TabsList className="min-w-0 flex-1 flex-wrap border-b-0">
+            <TabsList ref={tabList} className={cn(scrollRow, "-mb-1 min-w-0 flex-1 border-b-0 *:mb-0")}>
               <TabsTrigger value="agent">
                 <IconTerminalSquare />
                 Agent
