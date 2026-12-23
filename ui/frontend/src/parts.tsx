@@ -151,3 +151,7 @@ export function SidePanel({ className, children, ...props }: ComponentProps<"asi
 
 /** A tab's scrolling body. */
 export const scroll = "min-h-0 flex-1 overflow-auto pb-8";
+
+/** A row that stays on one line and scrolls sideways. A scroll container clips its children, so the
+ * padding keeps their focus rings visible and the negative margin takes its space back. */
+export const scrollRow = "flex overflow-x-auto [scrollbar-width:thin] *:shrink-0 -m-[3px] p-[3px]";
