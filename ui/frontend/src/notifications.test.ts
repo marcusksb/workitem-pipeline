@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAP, DEDUPE_MS, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, parseInbox, saveInbox, timeAgo, unreadCount } from "./notifications";
+import { CAP, DEDUPE_MS, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, markBlockedRead, READ_DEDUPE_MS, parseInbox, saveInbox, timeAgo, unreadCount } from "./notifications";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -52,6 +52,18 @@ describe("addEntries", () => {
     expect(addEntries(one, [blocked("a"), blocked("a")], 3000)).toHaveLength(1);
     expect(addEntries(one, [blocked("b")], 3000)).toHaveLength(2);
     expect(addEntries(one, [blocked("a")], DEDUPE_MS)).toHaveLength(2);
+  });
+
+  it("records a block with the same reason again soon after the first was read", () => {
+    const read = markBlockedRead(addEntries([], [blocked("a")], 0), "app/x");
+    expect(addEntries(read, [blocked("a")], READ_DEDUPE_MS - 1)).toBe(read);
+    expect(unreadCount(addEntries(read, [blocked("a")], READ_DEDUPE_MS))).toBe(1);
+  });
+
+  it("holds back a read block another tab recorded for the whole window, as this tab may poll late", () => {
+    const read = markBlockedRead(addEntries([], [blocked("a")], 0, "other"), "app/x");
+    expect(addEntries(read, [blocked("a")], DEDUPE_MS - 1, "this")).toBe(read);
+    expect(unreadCount(addEntries(read, [blocked("a")], DEDUPE_MS, "this"))).toBe(1);
   });
 
   it("keeps the newest CAP entries", () => {
@@ -109,4 +121,20 @@ describe("timeAgo", () => {
     expect(timeAgo(0, 2 * 3_600_000)).toBe("2 h ago");
     expect(timeAgo(0, 5 * 86_400_000)).toBe("5 d ago");
   });
+});
+
+it("viewing an item marks only its blocked rows read and keeps them", () => {
+  const rows = addEntries(
+    [],
+    [
+      { kind: "blocked", workspace: "w", dir: "a", title: "A", text: "Blocked: x" },
+      { kind: "done", workspace: "w", dir: "a", title: "A", text: "Done" },
+      { kind: "blocked", workspace: "w", dir: "b", title: "B", text: "Blocked: y" },
+    ],
+    0,
+  );
+  const next = markBlockedRead(rows, "w/a");
+  expect(next).toHaveLength(3);
+  expect(next.filter((e) => e.read).map((e) => `${e.kind} ${e.dir}`)).toEqual(["blocked a"]);
+  expect(markBlockedRead(next, "w/a")).toBe(next);
 });

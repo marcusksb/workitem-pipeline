@@ -41,9 +41,10 @@ const matching = (items: Item[], matches: (item: Item) => boolean) => new Set(it
 /**
  * Beep, plus a notification while the page is not focused, when an item becomes blocked; a chime when its PR becomes ready to merge, a fanfare
  * when its issue becomes done. Items already in that state on first load stay quiet, and so does the item open in the detail panel
- * (`openKey`) while the page has focus. An item has at most one notification: a newer block replaces it. Clicking a notification calls `onOpen` with the item.
+ * (`openKey`) while the page has focus. An item has at most one notification: a newer block replaces it, and viewing the item (`viewedKey`) closes it.
+ * Clicking a notification calls `onOpen` with the item.
  */
-export function useAlerts(items: Item[] | undefined, onOpen: (item: Item) => void, openKey: string | undefined) {
+export function useAlerts(items: Item[] | undefined, onOpen: (item: Item) => void, openKey: string | undefined, viewedKey: string | undefined) {
   // A notification is clicked long after it is shown, so it must call the latest `onOpen`, not the one of its render.
   const openRef = useRef(onOpen);
   openRef.current = onOpen;
@@ -53,6 +54,14 @@ export function useAlerts(items: Item[] | undefined, onOpen: (item: Item) => voi
   const seen = useRef<Set<string>>(undefined);
   const ready = useRef<Set<string>>(undefined);
   const done = useRef<Set<string>>(undefined);
+  /** The newest notification of each item, by `itemKey`, to close it once the item is viewed. */
+  const notes = useRef(new Map<string, Notification>());
+
+  useEffect(() => {
+    if (!viewedKey) return;
+    notes.current.get(viewedKey)?.close();
+    notes.current.delete(viewedKey);
+  }, [viewedKey]);
 
   useEffect(() => {
     window.addEventListener("pointerdown", arm, { once: true });
@@ -84,6 +93,7 @@ export function useAlerts(items: Item[] | undefined, onOpen: (item: Item) => voi
     for (const item of fresh) {
       const { title, options } = blockedNotification(item);
       const note = new Notification(title, options);
+      notes.current.set(itemKey(item), note);
       note.onclick = () => {
         window.focus();
         openRef.current(item);

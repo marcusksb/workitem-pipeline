@@ -4,6 +4,7 @@ import { ActivityEvent, ActivityKind, activityEvents } from "./activity";
 import { agentTerminal, api } from "./api";
 import { alertsFor } from "./boardState";
 import { CreateToast, killsOnClose, nextCreateToasts, startedWaiting } from "./createToasts";
+import { dismissBlocked, Toast } from "./dismissBlocked";
 import { QUIPS, quipFor } from "./quips";
 import { AgentSession, Item, Pipelines } from "./types";
 import { beep } from "./useAlerts";
@@ -13,8 +14,6 @@ const SHOWN = 4;
 /** A poll with more events than this becomes one summary toast. */
 const BURST = 4;
 
-type Toast = { id: number; events: ActivityEvent[]; quip: string; sticky: boolean; leaving: boolean };
-
 const tone = (kind: ActivityKind) => (kind === "blocked" ? "tone-bad" : "tone-good");
 
 const sessionKey = (session: AgentSession) => `${session.workspace}/${session.name}`;
@@ -22,11 +21,11 @@ const sessionKey = (session: AgentSession) => `${session.workspace}/${session.na
 /**
  * A toast for each item done, PR approved or item newly blocked between two polls (see `activityEvents`), bottom left of the board, clear of the detail panel,
  * newest on top, with confetti when an item is done. Toasts leave when their countdown bar runs out (paused while hovered); blocked ones stay. Clicking one calls `onOpen`.
- * The item open in the detail panel (`openKey`) gets no blocked toast while the page has focus.
+ * The item open in the detail panel (`openKey`) gets no blocked toast while the page has focus, and viewing an item (`viewedKey`) drops the one it has.
  * Above them, outside the "+N more" count, one toast per `wi-new-*` create session (decision 75, see `nextCreateToasts`); × on the toast of a dead one kills it (`killsOnClose`).
  * `onWaiting` gets each create session that starts waiting for an answer, as it beeps, for the notification inbox; not on the first sessions poll (`startedWaiting`).
  */
-export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, onWaiting }: { items: Item[] | undefined; sessions: AgentSession[] | undefined; pipelines: Pipelines | undefined; onOpen: (item: Item) => void; openKey: string | undefined; onWaiting: (session: AgentSession) => void }) {
+export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, viewedKey, onWaiting }: { items: Item[] | undefined; sessions: AgentSession[] | undefined; pipelines: Pipelines | undefined; onOpen: (item: Item) => void; openKey: string | undefined; viewedKey: string | undefined; onWaiting: (session: AgentSession) => void }) {
   const before = useRef<Item[]>(undefined);
   const nextId = useRef(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -53,6 +52,44 @@ export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, on
     }));
     setToasts((shown) => [...shown, ...fresh]);
   }, [items, pipelines]);
+
+  const pressed = useRef(false);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if (e.button === 0) pressed.current = true;
+    };
+    const up = () => void (pressed.current = false);
+    // A native menu (`<select>`, ctrl-click) can swallow the pointerup; the next move without a button ends the press.
+    const move = (e: PointerEvent) => {
+      if (e.buttons === 0) pressed.current = false;
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    window.addEventListener("pointermove", move, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      window.removeEventListener("pointermove", move, true);
+    };
+  }, []);
+
+  // Returning to the page by a click focuses it before the press: wait until the press is over, or the toast changes under the pointer and
+  // the click lands on another line or on the board. That click may open another item, so the viewed ones wait here.
+  const [viewed, setViewed] = useState<string[]>([]);
+  useEffect(() => {
+    if (viewedKey) setViewed((keys) => [...keys, viewedKey]);
+  }, [viewedKey]);
+  useEffect(() => {
+    if (viewed.length === 0) return;
+    const timer = setInterval(() => {
+      if (pressed.current) return;
+      setToasts((shown) => viewed.reduce((toasts, key) => dismissBlocked(toasts, key, SHOWN), shown));
+      setViewed((keys) => keys.filter((key) => !viewed.includes(key)));
+    }, 200);
+    return () => clearInterval(timer);
+  }, [viewed]);
 
   const [creates, setCreates] = useState<CreateToast[]>([]);
   const createsRef = useRef<CreateToast[]>([]);

@@ -7,37 +7,51 @@ export type InboxKind = "blocked" | "waiting" | "ready" | "approved" | "done" | 
 
 /**
  * One row of the inbox. `dir` is the item's folder; a create session's row (`waiting`) has none and names its `session` instead.
- * `at` is milliseconds since the epoch.
+ * `at` is milliseconds since the epoch, `tab` the open page that recorded it.
  */
-export type InboxEntry = { id: string; kind: InboxKind; workspace: string; dir: string; session?: string; title: string; text: string; at: number; read: boolean };
+export type InboxEntry = { id: string; kind: InboxKind; workspace: string; dir: string; session?: string; title: string; text: string; at: number; read: boolean; tab?: string };
 
 /** An entry before it is stored: no id, time or read flag yet. */
-export type InboxEvent = Omit<InboxEntry, "id" | "at" | "read">;
+export type InboxEvent = Omit<InboxEntry, "id" | "at" | "read" | "tab">;
 
 /** Entries kept; older ones fall off. */
 export const CAP = 200;
 /** Two events with the same key this close together are one: the other open tab saw it too. */
 export const DEDUPE_MS = 60_000;
+/**
+ * The same for a blocked row already read that this tab recorded: its item was viewed, so a later block with the same reason is a new one.
+ * Another tab's row keeps `DEDUPE_MS`, since a hidden tab polls up to a minute late and would report the block already seen.
+ */
+export const READ_DEDUPE_MS = 10_000;
 export const INBOX_KEY = "workload.inbox";
 
 /** The same thing happened: same kind, same item or session, same text (a blocked row's text carries its reason). */
 const key = (e: InboxEvent) => `${e.kind}|${e.workspace}/${e.dir || e.session}|${e.text}`;
 
+/** This open page, in the entries it records. */
+const TAB = Math.random().toString(36).slice(2);
+
 let counter = 0;
 
-/** `fresh` added to `entries` at `now`, newest first, skipping any an entry with the same key already recorded within `DEDUPE_MS`, capped at `CAP`. */
-export function addEntries(entries: InboxEntry[], fresh: InboxEvent[], now: number): InboxEntry[] {
-  const recent = new Set(entries.filter((e) => now - e.at < DEDUPE_MS).map(key));
+/** `fresh` added to `entries` at `now`, newest first, skipping any an entry with the same key already recorded within `DEDUPE_MS` (`READ_DEDUPE_MS` for a read blocked row of this `tab`), capped at `CAP`. */
+export function addEntries(entries: InboxEntry[], fresh: InboxEvent[], now: number, tab = TAB): InboxEntry[] {
+  const recent = new Set(entries.filter((e) => now - e.at < (e.read && e.kind === "blocked" && e.tab === tab ? READ_DEDUPE_MS : DEDUPE_MS)).map(key));
   const added: InboxEntry[] = [];
   for (const event of fresh) {
     if (recent.has(key(event))) continue;
     recent.add(key(event));
-    added.unshift({ ...event, id: `${now}-${counter++}-${Math.random().toString(36).slice(2, 8)}`, at: now, read: false });
+    added.unshift({ ...event, id: `${now}-${counter++}-${Math.random().toString(36).slice(2, 8)}`, at: now, read: false, tab });
   }
   return added.length === 0 ? entries : [...added, ...entries].slice(0, CAP);
 }
 
 export const markAllRead = (entries: InboxEntry[]): InboxEntry[] => (entries.some((e) => !e.read) ? entries.map((e) => (e.read ? e : { ...e, read: true })) : entries);
+
+/** The blocked rows of the item `key` (an `itemKey`) marked read: it was viewed. They stay in the history. */
+export function markBlockedRead(entries: InboxEntry[], key: string): InboxEntry[] {
+  const seen = (e: InboxEntry) => !e.read && e.kind === "blocked" && `${e.workspace}/${e.dir}` === key;
+  return entries.some(seen) ? entries.map((e) => (seen(e) ? { ...e, read: true } : e)) : entries;
+}
 
 export const unreadCount = (entries: InboxEntry[]) => entries.filter((e) => !e.read).length;
 
