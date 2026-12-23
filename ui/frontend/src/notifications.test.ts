@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAP, DEDUPE_MS, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, markBlockedRead, parseInbox, saveInbox, timeAgo, unreadCount } from "./notifications";
+import { CAP, DEDUPE_MS, InboxEvent, addEntries, baseTitle, inboxEvents, inboxTitle, loadInbox, markAllRead, markBlockedRead, READ_DEDUPE_MS, parseInbox, saveInbox, timeAgo, unreadCount } from "./notifications";
 import { item, stage } from "./testFixtures";
 import { Pipelines, Review } from "./types";
 
@@ -52,6 +52,12 @@ describe("addEntries", () => {
     expect(addEntries(one, [blocked("a"), blocked("a")], 3000)).toHaveLength(1);
     expect(addEntries(one, [blocked("b")], 3000)).toHaveLength(2);
     expect(addEntries(one, [blocked("a")], DEDUPE_MS)).toHaveLength(2);
+  });
+
+  it("records a block with the same reason again soon after the first was read", () => {
+    const read = markBlockedRead(addEntries([], [blocked("a")], 0), "app/x");
+    expect(addEntries(read, [blocked("a")], READ_DEDUPE_MS - 1)).toBe(read);
+    expect(unreadCount(addEntries(read, [blocked("a")], READ_DEDUPE_MS))).toBe(1);
   });
 
   it("keeps the newest CAP entries", () => {

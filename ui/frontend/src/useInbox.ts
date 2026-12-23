@@ -5,8 +5,8 @@ import { AgentSession, Item, Pipelines } from "./types";
 /**
  * The notification inbox (decision 124): its entries in localStorage, shared by every open tab through the `storage` event, fed by each
  * poll (`inboxEvents`) and by `add` (a create session that starts waiting). Opening it marks everything read; what was unread then (or
- * arrives while it is open) stays in `highlight` until it closes. Viewing an item
- * (`viewedKey`) marks its blocked rows read. The tab title carries the unread count.
+ * arrives while it is open) stays in `highlight` until it closes. Viewing an item (`viewedKey`) marks its blocked rows read. The tab title
+ * carries the unread count.
  * Without working storage the entries live in memory: a failed read keeps them, and after a failed write (quota) storage holds less than
  * memory, so memory is read and other tabs' writes are ignored until a write succeeds again.
  */

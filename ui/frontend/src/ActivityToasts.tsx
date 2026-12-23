@@ -53,8 +53,30 @@ export function ActivityToasts({ items, sessions, pipelines, onOpen, openKey, vi
     setToasts((shown) => [...shown, ...fresh]);
   }, [items, pipelines]);
 
+  const pressed = useRef(false);
   useEffect(() => {
-    if (viewedKey) setToasts((shown) => dismissBlocked(shown, viewedKey, SHOWN));
+    const down = () => void (pressed.current = true);
+    const up = () => void (pressed.current = false);
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
+
+  // Returning to the page by a click focuses it before the press: wait until the press is over, or the toast changes under the pointer and
+  // the click lands on another line or on the board.
+  useEffect(() => {
+    if (!viewedKey) return;
+    const timer = setInterval(() => {
+      if (pressed.current) return;
+      clearInterval(timer);
+      setToasts((shown) => dismissBlocked(shown, viewedKey, SHOWN));
+    }, 200);
+    return () => clearInterval(timer);
   }, [viewedKey]);
 
   const [creates, setCreates] = useState<CreateToast[]>([]);
